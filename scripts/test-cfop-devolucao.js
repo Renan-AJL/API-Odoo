@@ -1,4 +1,4 @@
-// Teste CFOP DE DEVOLUÇÃO x VENDA (AJL 03/12/2026, v1.2.52-cfop-devolucao)
+// Teste CFOP DE DEVOLUÇÃO x VENDA (AJL 02/12/2026, v1.2.52-cfop-devolucao)
 // Demanda da contadora (via Marcus): devolução de produtos vendidos como CFOP 5.101
 // ('Venda de produção do estabelecimento') precisa sair com CFOP 1.201/2.201
 // ('Devolução de venda de produção do estabelecimento') — NUNCA 5.101, que é CFOP

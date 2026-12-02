@@ -538,7 +538,7 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   var isDevolucaoTransf = opTypeCfop === '5902' || opTypeCfop === '6902' ||
                           opTypeCfop === '5209' || opTypeCfop === '6209';
   // natOp NÃO pode levar o prefixo numérico do cadastro ('5.209 - ...') — strip.
-  // AJL 03/12/2026 (v1.2.52): strip também subcódigos ('5.101.01 - ') e códigos
+  // AJL 02/12/2026 (v1.2.52): strip também subcódigos ('5.101.01 - ') e códigos
   // sem ponto ('5116 - ') — nenhum prefixo numérico do cadastro vai na natOp.
   var opTypeNameNatOp = String(opTypeName || '').replace(/^(?:\d\.\d{3}(?:\.\d+)?|\d{4})\s*-\s*/, '').trim() || opTypeName;
   if (isDevolucaoTransf) {
@@ -1507,7 +1507,7 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
       // (opTypeNameNatOp); os demais ramos ficam exatamente como antes.
       // AJL 24/11 (v1.2.46): fatura com ST (campo 10) sai com natOp 'Vendas de
       // produto ST' — cópia fiel do modelo autorizado do antigo emissor (62346).
-      // AJL 03/12 (v1.2.52): caminho padrão usa o nome do tipo SEM prefixo
+      // AJL 02/12 (v1.2.52): caminho padrão usa o nome do tipo SEM prefixo
       // numérico (opTypeNameNatOp) — ex: '1.202 - Devolução...' sai como
       // 'Devolução de venda de mercadoria adquirida ou recebida de terceiros'.
       natOp: stNatOp || ((isTransferencia && !isDevolucaoTransf) ? 'Transferencia de mercadoria adquirida/recebida de' : ((isDevolucaoTransf && opTypeNameNatOp) ? opTypeNameNatOp : (opTypeNameNatOp || opTypeName || 'Venda de Mercadoria'))),
@@ -1527,7 +1527,7 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
     // Modelo: <indPres>3</indPres> + <indIntermed>0</indIntermed> (obrigatorio p/ indPres 3)
     emitData.config.indPres = '3';
   }
-  // AJL 03/12/2026 (v1.2.52) — DEVOLUÇÃO/RETORNO genérico (demanda da contadora via
+  // AJL 02/12/2026 (v1.2.52) — DEVOLUÇÃO/RETORNO genérico (demanda da contadora via
   // Marcus: devolução de produtos vendidos como 5.101 'Venda de Produção' precisa sair
   // com CFOP 1.201/2.201 'Devolução de venda de produção do estabelecimento' — NUNCA
   // 5.101, que é CFOP de VENDA):
