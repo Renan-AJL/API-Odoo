@@ -73,7 +73,8 @@ console.log('=== FONTE sieg-odoo-emit.js (v1.2.52) ===');
 var fonte = fs.readFileSync(require('path').join(__dirname, '../services/sieg-odoo-emit.js'), 'utf8');
 check('gate isDevolucaoCfop presente (famílias 1.2xx/2.2xx, 5.2xx/6.2xx, x.411/412, x.556/557, x.916)',
   fonte.includes('var isDevolucaoCfop = /^(?:[12]2\\d{2}|[56]2\\d{2}|[56]41[12]|[56]55[67]|[56]916)$/.test(opTypeCfop)'));
-check('finNFe=4 setado no gate de devolução', /isDevolucaoCfop\) \{\s*\n\s*emitData\.config\.finNFe = '4'/.test(fonte));
+check('kill switch NFE_FINNFE_DEVOLUCAO (rollback sem código)', fonte.includes('NFE_FINNFE_DEVOLUCAO') && fonte.includes("String(process.env.NFE_FINNFE_DEVOLUCAO || '4')"));
+check('finNFe=4 setado no gate de devolução', /isDevolucaoCfop\) \{\s*\n[\s\S]{0,600}?emitData\.config\.finNFe = '4'/.test(fonte));
 check('NFref da devolução fora do ramo de transferência', fonte.includes("if (isDevolucaoCfop && !isTransferencia && nfrefChavesFatura) {"));
 check('natOp caminho padrão usa nome SEM prefixo', fonte.includes("(opTypeNameNatOp || opTypeName || 'Venda de Mercadoria')"));
 check('strip de natOp cobre subcódigo e código sem ponto', fonte.includes(String.raw`replace(/^(?:\d\.\d{3}(?:\.\d+)?|\d{4})\s*-\s*/`));

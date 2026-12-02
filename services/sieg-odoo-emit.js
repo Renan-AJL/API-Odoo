@@ -1542,8 +1542,15 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   //     a NF de devolução referencia a NF original; campo vazio = nada muda.
   var isDevolucaoCfop = /^(?:[12]2\d{2}|[56]2\d{2}|[56]41[12]|[56]55[67]|[56]916)$/.test(opTypeCfop);
   if (isDevolucaoCfop) {
-    emitData.config.finNFe = '4';
-    console.log('[SIEG-EMIT] CFOP ' + opTypeCfop + ' é DEVOLUÇÃO/RETORNO -> finNFe=4 (regra SEFAZ 328)');
+    // AJL 02/12/2026 (v1.2.53) — KILL SWITCH p/ rollback SEM mexer no código:
+    // NFE_FINNFE_DEVOLUCAO=1 no Render volta ao comportamento antigo (finNFe=1 em
+    // toda devolução, como antes da v1.2.52). Padrão (variável ausente/'4') = finNFe 4.
+    if (String(process.env.NFE_FINNFE_DEVOLUCAO || '4').trim() === '1') {
+      console.log('[SIEG-EMIT] CFOP ' + opTypeCfop + ' é DEVOLUÇÃO/RETORNO, mas NFE_FINNFE_DEVOLUCAO=1 -> finNFe mantido como antes (rollback v1.2.52)');
+    } else {
+      emitData.config.finNFe = '4';
+      console.log('[SIEG-EMIT] CFOP ' + opTypeCfop + ' é DEVOLUÇÃO/RETORNO -> finNFe=4 (regra SEFAZ 328)');
+    }
   }
   if (isDevolucaoCfop && !isTransferencia && nfrefChavesFatura) {
     emitData.config.nfrefChaves = nfrefChavesFatura;
