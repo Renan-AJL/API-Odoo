@@ -60,6 +60,22 @@ function calcularDataVencimento(dias) {
 }
 
 /**
+ * AJL 02/12/2026: Data limite de pagamento = vencimento + 12 meses.
+ * Regra valendo para boletos emitidos a partir de hoje (boletos antigos
+ * permanecem como estao). 'YYYY-MM-DD' em, 'YYYY-MM-DD' out.
+ * 29/02 em ano de vencimento vira 01/03 do ano seguinte (normalizacao JS).
+ */
+function calcularDataLimitePagamento(dataVencimentoStr) {
+  var m = String(dataVencimentoStr).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return dataVencimentoStr; // formato inesperado: nao quebra emissao
+  var d = new Date(Date.UTC(parseInt(m[1], 10) + 1, parseInt(m[2], 10) - 1, parseInt(m[3], 10), 12));
+  var ano = d.getUTCFullYear();
+  var mes = String(d.getUTCMonth() + 1).padStart(2, '0');
+  var dia = String(d.getUTCDate()).padStart(2, '0');
+  return ano + '-' + mes + '-' + dia;
+}
+
+/**
  * Monta payload no formato OFICIAL BoleCode Itau
  * Conforme JSON fornecido pelo banco em 26/05/2026
  */
@@ -135,7 +151,8 @@ function montaPayloadBolecode(dadosBoleto) {
           texto_uso_beneficiario: String(dadosBoleto.numeroPedido || '000001').substring(0, 25),
           valor_titulo: formatarValorItau(dadosBoleto.valor),
           texto_seu_numero: textoSeuNumero.substring(0, 10),
-          data_limite_pagamento: dataVencimento
+          // AJL 02/12/2026: limite = vencimento + 12 meses (antes: igual ao vencimento)
+          data_limite_pagamento: calcularDataLimitePagamento(dataVencimento)
         }
       ]
     },
