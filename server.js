@@ -88,7 +88,7 @@ app.get('/', (req, res) => res.redirect('/admin'));
 // AJL 04/11/2026: JSON de versao acessivel (o GET / redireciona ao painel e a
 // rota JSON da raiz era codigo morto — travava a conferencia de deploy).
 app.get('/version', (req, res) => {
-  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.50-boleto-limite-12m', status: 'online' });
+  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.51-cep-city-id', status: 'online' });
 });
 app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/cnpj', cnpjRoutes);
@@ -116,7 +116,7 @@ app.use('/callback/sieg', siegRoutes);
 app.get('/', (req, res) => {
   res.json({
     service: 'Odoo Middleware Unificado',
-    version: '1.2.50-boleto-limite-12m',
+    version: '1.2.51-cep-city-id',
     empresa: config.empresa.nome,
     status: 'online',
     odoo_push: config.odoo.enabled ? 'ATIVO' : 'DESATIVADO',

@@ -24,6 +24,13 @@
  *        SerializationFailure (SQLSTATE 40001) em colisoes de
  *        escrita concorrente no Odoo, sem latencia no caminho feliz.
  *
+ * v2.1 — Marcus 02/12/2026: o write-back preenchia o texto 'city' e o
+ *        City ID (city_id, res.city) ficava vazio. Agora resolve o City ID
+ *        pelo nome+UF (tabela res.city tem as 5.591 cidades do IBGE) e grava
+ *        o texto junto. O código IBGE passa a ir para o campo certo do
+ *        partner — 'Código Município IBGE (NF-e)' = x_studio_codigo_municipio
+ *        na prod (usado na emissão de NF-e); x_studio_ibge segue como legado.
+ *
  * Adaptado de Api-CEP-Odoo-AJL-main/main.py (Python/FastAPI)
  * para o padrao Node.js/Express do middleware AJL.
  */
@@ -62,6 +69,52 @@ function odooExec(oc, host, uid, model, method, args, kwargs) {
       ok(r);
     });
   });
+}
+
+// ============================================================
+// v2.1 — Helpers de cidade/IBGE (Marcus 02/12/2026)
+// ============================================================
+
+/**
+ * Resolve o City ID (res.city) a partir do resultado do CEP.
+ * Só resolve com estado definido: nomes de cidade se repetem entre UFs
+ * (ex.: Bom Jesus existe em várias), então sem UF não arrisca city_id errado
+ * — o texto 'city' segue como hoje.
+ * Ordem: nome exato + estado, depois ilike + estado (variação de caixa).
+ * Retorna o id ou null.
+ */
+async function resolverCityId(odooExecFn, oc, host, uid, resultado, stateId) {
+  if (!resultado || !resultado.cidade || !stateId) return null;
+  var doms = [
+    [['name', '=', resultado.cidade], ['state_id', '=', stateId]],
+    [['name', 'ilike', resultado.cidade], ['state_id', '=', stateId]],
+  ];
+  for (var i = 0; i < doms.length; i++) {
+    try {
+      var ids = await odooExecFn(oc, host, uid, 'res.city', 'search', [doms[i]]);
+      if (ids && ids.length > 0) return ids[0];
+    } catch (e) {
+      console.error('[CEP] Erro ao buscar res.city (' + (i + 1) + 'a tentativa): ' + e.message);
+    }
+  }
+  return null;
+}
+
+/**
+ * Descobre qual campo do res.partner guarda o código IBGE do município
+ * ('Código Município IBGE (NF-e)' = x_studio_codigo_municipio na prod;
+ * x_studio_ibge é legado). Retorna o nome do primeiro que existir ou null.
+ */
+async function resolverCampoIbge(odooExecFn, oc, host, uid) {
+  var candidatos = ['x_studio_codigo_municipio', 'x_studio_ibge'];
+  try {
+    var found = await odooExecFn(oc, host, uid, 'ir.model.fields', 'search_read', [
+      [['model_id.model', '=', 'res.partner'], ['name', 'in', candidatos]],
+      ['name']
+    ]);
+    if (found && found.length > 0) return found[0]['name'];
+  } catch (e) { /* ignora — nenhum campo disponível */ }
+  return null;
 }
 
 // ============================================================
@@ -182,33 +235,41 @@ router.post('/consultar-odoo/:partnerId', apiKeyAuth, async function(req, res) {
         // Bairro (street2 no Odoo)
         if (resultado.bairro) writeVals['street2'] = resultado.bairro;
 
-        // Cidade
-        if (resultado.cidade) writeVals['city'] = resultado.cidade;
-
-        // Estado — buscar res.country.state pelo codigo UF
+        // Estado — resolver res.country.state pelo codigo UF (antes da cidade:
+        // o City ID precisa do estado para não confundir cidades homônimas)
+        var stateId = null;
         if (resultado.estado) {
           try {
             var stateIds = await odooExec(oc, odooHost, odooUid, 'res.country.state', 'search', [
               [['code', '=', resultado.estado], ['country_id.code', '=', 'BR']]
             ]);
             if (stateIds && stateIds.length > 0) {
-              writeVals['state_id'] = stateIds[0];
+              stateId = stateIds[0];
+              writeVals['state_id'] = stateId;
             }
           } catch (stateErr) {
             console.error('[CEP] Erro ao buscar state_id:', stateErr.message);
           }
         }
 
-        // IBGE da cidade — gravar no campo x_studio_ibge se existir
+        // Cidade (v2.1 — Marcus 02/12/2026): resolve o City ID (res.city)
+        // e grava o texto 'city' junto (compatibilidade com telas/relatórios)
+        if (resultado.cidade) {
+          writeVals['city'] = resultado.cidade;
+          try {
+            var cityId = await resolverCityId(odooExec, oc, odooHost, odooUid, resultado, stateId);
+            if (cityId) writeVals['city_id'] = cityId;
+          } catch (cityErr) {
+            console.error('[CEP] Erro ao resolver city_id:', cityErr.message);
+          }
+        }
+
+        // Código IBGE do município (v2.1) — vai para o campo certo do partner
+        // ('Código Município IBGE (NF-e)' = x_studio_codigo_municipio na prod)
         if (resultado.ibge_cidade) {
           try {
-            var ibgeField = await odooExec(oc, odooHost, odooUid, 'ir.model.fields', 'search_read', [
-              [['model_id.model', '=', 'res.partner'], ['name', '=', 'x_studio_ibge']],
-              ['name']
-            ]);
-            if (ibgeField && ibgeField.length > 0) {
-              writeVals['x_studio_ibge'] = resultado.ibge_cidade;
-            }
+            var ibgeField = await resolverCampoIbge(odooExec, oc, odooHost, odooUid);
+            if (ibgeField) writeVals[ibgeField] = resultado.ibge_cidade;
           } catch (ibgeErr) { /* campo nao existe, ignora */ }
         }
 
@@ -392,21 +453,45 @@ router.post('/odoo-webhook', async function(req, res) {
 
     if (resultado.rua) writeVals['street'] = resultado.rua;
     if (resultado.bairro) writeVals['street2'] = resultado.bairro;
-    if (resultado.cidade) writeVals['city'] = resultado.cidade;
     if (resultado.cep) writeVals['zip'] = resultado.cep;
 
-    // Estado — resolver res.country.state pelo codigo UF
+    // Estado — resolver res.country.state pelo codigo UF (antes da cidade:
+    // o City ID precisa do estado para não confundir cidades homônimas)
+    var stateId = null;
     if (resultado.estado) {
       try {
         var stateIds = await odooExec(oc, odooHost, odooUid, 'res.country.state', 'search', [
           [['code', '=', resultado.estado], ['country_id.code', '=', 'BR']]
         ]);
         if (stateIds && stateIds.length > 0) {
-          writeVals['state_id'] = stateIds[0];
+          stateId = stateIds[0];
+          writeVals['state_id'] = stateId;
         }
       } catch (stateErr) {
         console.error('[CEP-WEBHOOK] Erro ao resolver state_id:', stateErr.message);
       }
+    }
+
+    // Cidade (v2.1 — Marcus 02/12/2026): resolve o City ID (res.city) pelo
+    // nome+UF e grava o texto 'city' junto (compatibilidade)
+    if (resultado.cidade) {
+      writeVals['city'] = resultado.cidade;
+      try {
+        var cityId = await resolverCityId(odooExec, oc, odooHost, odooUid, resultado, stateId);
+        if (cityId) writeVals['city_id'] = cityId;
+      } catch (cityErr) {
+        console.error('[CEP-WEBHOOK] Erro ao resolver city_id:', cityErr.message);
+      }
+    }
+
+    // Código IBGE do município (v2.1) — vai para o campo certo do partner
+    // ('Código Município IBGE (NF-e)' = x_studio_codigo_municipio na prod,
+    // usado na emissão de NF-e); x_studio_ibge é legado de outra base
+    if (resultado.ibge_cidade) {
+      try {
+        var ibgeField = await resolverCampoIbge(odooExec, oc, odooHost, odooUid);
+        if (ibgeField) writeVals[ibgeField] = resultado.ibge_cidade;
+      } catch (ibgeErr) { /* campo nao existe, ignora */ }
     }
 
     // Pais — sempre incluir BR (diff-guard pula se ja esta setado)
@@ -417,19 +502,6 @@ router.post('/odoo-webhook', async function(req, res) {
       if (brIds && brIds.length > 0) writeVals['country_id'] = brIds[0];
     } catch (countryErr) {
       // Ignora — pais nao e critico
-    }
-
-    // IBGE — gravar no campo x_studio_ibge se existir
-    if (resultado.ibge_cidade) {
-      try {
-        var ibgeField = await odooExec(oc, odooHost, odooUid, 'ir.model.fields', 'search_read', [
-          [['model_id.model', '=', 'res.partner'], ['name', '=', 'x_studio_ibge']],
-          ['name']
-        ]);
-        if (ibgeField && ibgeField.length > 0) {
-          writeVals['x_studio_ibge'] = resultado.ibge_cidade;
-        }
-      } catch (ibgeErr) { /* campo nao existe, ignora */ }
     }
 
     // --- 6. Diff-guard + retry write ---
