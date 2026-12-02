@@ -87,7 +87,9 @@ console.log('=== FONTE sieg-odoo-emit.js (v1.2.29) ===');
 var fonte = fs.readFileSync(require('path').join(__dirname, '../services/sieg-odoo-emit.js'), 'utf8');
 check('isDevolucaoTransf inclui 5209', /isDevolucaoTransf = opTypeCfop === '5902' \|\| opTypeCfop === '6902' \|\|\s*\n\s*opTypeCfop === '5209' \|\| opTypeCfop === '6209'/.test(fonte));
 check('finNFe=4 no grupo x.2xx (5201-5210/6201-6210)', /\/\^\[56\]\(20\|21\)\\d\$\/\.test\(opTypeCfop\)/.test(fonte));
-check('natOp devolução usa nome SEM prefixo numérico', /opTypeNameNatOp/.test(fonte) && /replace\(\^\\d\\\.\d\{3\}/.test(fonte.replace(/\\'/g, "'")) || fonte.includes("replace(/^\\d\\.\\d{3}"));
+// v1.2.52: regex do strip evoluiu (subcódigos .01/.02 e códigos sem ponto) —
+// aceitar a forma nova OU a antiga (comportamento equivalente p/ '5.209 - ').
+check('natOp devolução usa nome SEM prefixo numérico', /opTypeNameNatOp/.test(fonte) && (fonte.includes(String.raw`replace(/^(?:\d\.\d{3}(?:\.\d+)?|\d{4})\s*-\s*/`) || fonte.includes("replace(/^\\d\\.\\d{3}")));
 check('infCpl 5209 = devolução de mercadoria recebida em transferência', fonte.includes("'Devolução de mercadoria recebida em transferência'"));
 check('5902/6902 mantém finNFe=1 (fora do grupo x.2xx)', !/finNFe = '4'[\s\S]{0,120}6902/.test(fonte));
 

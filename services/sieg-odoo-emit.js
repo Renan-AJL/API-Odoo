@@ -538,7 +538,9 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   var isDevolucaoTransf = opTypeCfop === '5902' || opTypeCfop === '6902' ||
                           opTypeCfop === '5209' || opTypeCfop === '6209';
   // natOp NÃO pode levar o prefixo numérico do cadastro ('5.209 - ...') — strip.
-  var opTypeNameNatOp = String(opTypeName || '').replace(/^\d\.\d{3}\s*-\s*/, '').trim() || opTypeName;
+  // AJL 03/12/2026 (v1.2.52): strip também subcódigos ('5.101.01 - ') e códigos
+  // sem ponto ('5116 - ') — nenhum prefixo numérico do cadastro vai na natOp.
+  var opTypeNameNatOp = String(opTypeName || '').replace(/^(?:\d\.\d{3}(?:\.\d+)?|\d{4})\s*-\s*/, '').trim() || opTypeName;
   if (isDevolucaoTransf) {
     console.log('[SIEG-EMIT] DEVOLUÇÃO DE TRANSFERÊNCIA (' + opTypeName + ', CFOP ' + opTypeCfop + '): natOp pelo tipo, NFref via fatura, finNFe=4 quando CFOP x.2xx');
   }
@@ -1505,7 +1507,10 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
       // (opTypeNameNatOp); os demais ramos ficam exatamente como antes.
       // AJL 24/11 (v1.2.46): fatura com ST (campo 10) sai com natOp 'Vendas de
       // produto ST' — cópia fiel do modelo autorizado do antigo emissor (62346).
-      natOp: stNatOp || ((isTransferencia && !isDevolucaoTransf) ? 'Transferencia de mercadoria adquirida/recebida de' : ((isDevolucaoTransf && opTypeNameNatOp) ? opTypeNameNatOp : (opTypeName || 'Venda de Mercadoria'))),
+      // AJL 03/12 (v1.2.52): caminho padrão usa o nome do tipo SEM prefixo
+      // numérico (opTypeNameNatOp) — ex: '1.202 - Devolução...' sai como
+      // 'Devolução de venda de mercadoria adquirida ou recebida de terceiros'.
+      natOp: stNatOp || ((isTransferencia && !isDevolucaoTransf) ? 'Transferencia de mercadoria adquirida/recebida de' : ((isDevolucaoTransf && opTypeNameNatOp) ? opTypeNameNatOp : (opTypeNameNatOp || opTypeName || 'Venda de Mercadoria'))),
       mod: tipo === 'nfe' ? '55' : '01',
       // AJL 27/10/2026: transporte da NF — modFrete/transporta/veicTransp/volumes
       // lidos da fatura (3d). Fatura sem frete/transportadora = 9/sem transporta
@@ -1521,6 +1526,28 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   if (isArmazenagem) {
     // Modelo: <indPres>3</indPres> + <indIntermed>0</indIntermed> (obrigatorio p/ indPres 3)
     emitData.config.indPres = '3';
+  }
+  // AJL 03/12/2026 (v1.2.52) — DEVOLUÇÃO/RETORNO genérico (demanda da contadora via
+  // Marcus: devolução de produtos vendidos como 5.101 'Venda de Produção' precisa sair
+  // com CFOP 1.201/2.201 'Devolução de venda de produção do estabelecimento' — NUNCA
+  // 5.101, que é CFOP de VENDA):
+  // (a) finNFe=4 para TODAS as famílias de devolução/retorno (regra SEFAZ N_328 —
+  //     mesmo erro 328 que derrubou a 5209 com finNFe=1 em 11/11/2026). Famílias:
+  //     1.2xx/2.2xx (devolução de venda, entrada), 5.2xx/6.2xx (devolução de compra),
+  //     5.411/5.412 (devolução de compra ST), x.556/x.557 (devolução de compra de
+  //     material de uso/consumo e bem de ativo), x.916 (retorno de conserto).
+  //     5902/6902 CONTINUA finNFe=1 (modelo já autorizado na SEFAZ — intocado).
+  //     5.551 (venda de bem do ativo imobilizado — VENDA, não devolução) NÃO entra.
+  // (b) NFref (x_studio_nfs_referenciadas) também entra na devolução de venda/compra —
+  //     a NF de devolução referencia a NF original; campo vazio = nada muda.
+  var isDevolucaoCfop = /^(?:[12]2\d{2}|[56]2\d{2}|[56]41[12]|[56]55[67]|[56]916)$/.test(opTypeCfop);
+  if (isDevolucaoCfop) {
+    emitData.config.finNFe = '4';
+    console.log('[SIEG-EMIT] CFOP ' + opTypeCfop + ' é DEVOLUÇÃO/RETORNO -> finNFe=4 (regra SEFAZ 328)');
+  }
+  if (isDevolucaoCfop && !isTransferencia && nfrefChavesFatura) {
+    emitData.config.nfrefChaves = nfrefChavesFatura;
+    console.log('[SIEG-EMIT] NFref devolução: ' + ((nfrefChavesFatura.match(/\d{44}/g) || []).length) + ' chave(s) da NF original');
   }
   if (isTransferencia) {
     // AJL 04/11/2026 — modelo autorizado SIEG SC (422609...562740, cStat 100):
