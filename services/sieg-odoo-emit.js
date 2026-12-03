@@ -36,6 +36,22 @@ var { aplicarStManualLinhas } = require('./st-icms-manual');
 var _ieService = new IeService();
 
 // ============================================================
+// AJL 03/12/2026 (pedido Marcus): rejeição SEFAZ de destinatário
+// irregular/bloqueado. 302 = Uso Denegado: Irregularidade fiscal do
+// destinatário (ex.: SEFAZ-PR bloqueou o CNPJ/IE como destinatário).
+// UFs podem variar o texto -> detecta também pelo motivo.
+// ============================================================
+function destinatarioIrregular(info) {
+  var c = String((info && info.cStat) || '');
+  var m = String((info && info.motivo) || '').toLowerCase();
+  if (c === '302' || c === '110') return true;
+  return m.indexOf('irregularidade fiscal do destinat') >= 0 ||
+         (m.indexOf('destinat') >= 0 && m.indexOf('bloquead') >= 0) ||
+         (m.indexOf('destinat') >= 0 && m.indexOf('irregular') >= 0) ||
+         (m.indexOf('destinat') >= 0 && m.indexOf('denegad') >= 0);
+}
+
+// ============================================================
 // AUTO-BOLETO: registro em memoria dos moves que devem emitir
 // boletos apos a NF-e autorizar. Setado pela rota
 // POST /api/v1/sieg/emitir-com-boletos (botao "Emitir NF e Boleto")
@@ -1988,6 +2004,13 @@ async function postChatterResult(client, db, uid, pwd, moveId, moveName, tipo, i
     body = '<b>Erro na Emissao de ' + nfLabel + '</b><br/>';
     body += 'Status: ' + info.cStat + ' - ' + info.motivo;
     body += '<br/>Tentativa: ' + brNowStr();
+    // AJL 03/12/2026 (Marcus): na rejeição de destinatário bloqueado,
+    // converte a mensagem padrão da SEFAZ acrescentando a explicação.
+    if (destinatarioIrregular(info)) {
+      body += '<br/><br/><b>O que aconteceu:</b> a SEFAZ bloqueou o <b>destinatário</b> desta NF-e no estado'
+        + ' (bloqueio estadual — normalmente pendência de obrigações acessórias ou débitos do CNPJ/IE do cliente).'
+        + ' Enquanto o bloqueio existir, qualquer NF-e emitida para este cliente volta com esta rejeição.';
+    }
   }
 
   try {
@@ -2002,6 +2025,23 @@ async function postChatterResult(client, db, uid, pwd, moveId, moveName, tipo, i
     }
     await executeKw(client, db, uid, pwd, 'mail.message', 'create', [msgVals]);
     console.log('[SIEG-EMIT] Mensagem postada no chatter');
+
+    // AJL 03/12/2026 (Marcus): além da mensagem de erro, uma nota no chatter
+    // pedindo que o Vendedor oriente o cliente a se regularizar.
+    if (!info.sucesso && destinatarioIrregular(info)) {
+      var bodyVend = '<b>⚠️ Ação do Vendedor — cliente precisa se regularizar</b><br/>'
+        + 'Informe seu cliente que ele precisa <b>se regularizar perante a SEFAZ/Receita</b>'
+        + ' (CNPJ/IE com bloqueio/pendência estadual — rejeição ' + (info.cStat || '302') + ').'
+        + ' Enquanto a situação não for regularizada, a AJL <b>não consegue emitir NF-e</b> para este cliente.'
+        + ' Após a regularização, basta reemitir a nota normalmente.';
+      await executeKw(client, db, uid, pwd, 'mail.message', 'create', [{
+        model: 'account.move',
+        res_id: moveId,
+        body: bodyVend,
+        message_type: 'comment',
+      }]);
+      console.log('[SIEG-EMIT] Nota de regularização do destinatário postada no chatter');
+    }
   } catch (e) { console.error('[SIEG-EMIT] Erro postar chatter:', e.message); }
 }
 
