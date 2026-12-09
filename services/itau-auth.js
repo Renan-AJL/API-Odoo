@@ -79,8 +79,10 @@ function invalidateToken() {
 function getTokenStatus() {
   const now = Date.now();
   return {
-    hasToken: tokenCache.accessToken,
-    isValid: tokenCache.accessToken && now < tokenCache.expiresAt,
+    // AJL 10/12/2026 — NUNCA devolver o token em si: o /health e publico e o
+    // JWT do Itau estava indo inteiro na resposta (vazamento de credencial).
+    hasToken: !!tokenCache.accessToken,
+    isValid: !!tokenCache.accessToken && now < tokenCache.expiresAt,
     expiresAt: tokenCache.expiresAt > 0 ? new Date(tokenCache.expiresAt).toISOString() : null,
     expiresIn: tokenCache.expiresAt > now ? Math.round((tokenCache.expiresAt - now) / 1000) + 's' : 'expirado',
   };
