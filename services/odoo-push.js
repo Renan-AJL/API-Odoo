@@ -39,18 +39,40 @@ function authenticate(client, db, login, password) {
   });
 }
 
+// AJL 10/12/2026 — respostas nao-XML (pagina HTML do proxy/Odoo sob rajada)
+// chegavam ao parser xmlrpc como "Unknown XML-RPC tag 'TITLE'" e marcavam o
+// push de boletos como falho no resposta_json. Retentativa curta so para
+// erros transientes (conexao/resposta invalida), nunca para Faults de negocio.
+var TRANSIENT_RPC_RE = /Unknown XML-RPC tag|not well-formed|non-XML|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|socket hang up|aborted|Bad Gateway|HTTP 50[23]/i;
+
 function executeKw(client, db, uid, password, model, method, args, kwargs) {
-  return new Promise(function(resolve, reject) {
-    var params = [db, uid, password, model, method, args || []];
-    if (kwargs) params.push(kwargs || {});
-    client.models.methodCall('execute_kw', params, function(err, result) {
-      if (err) {
-        reject(new Error('Erro Odoo ' + model + '.' + method + ': ' + (err.message || JSON.stringify(err))));
-      } else {
-        resolve(result);
-      }
+  var tentativas = 0;
+  function umaVez() {
+    return new Promise(function(resolve, reject) {
+      var params = [db, uid, password, model, method, args || []];
+      if (kwargs) params.push(kwargs || {});
+      client.models.methodCall('execute_kw', params, function(err, result) {
+        if (err) {
+          reject(new Error('Erro Odoo ' + model + '.' + method + ': ' + (err.message || JSON.stringify(err))));
+        } else {
+          resolve(result);
+        }
+      });
     });
-  });
+  }
+  function rodar() {
+    tentativas++;
+    return umaVez().catch(function(e) {
+      var msg = String((e && e.message) || '');
+      if (tentativas < 3 && TRANSIENT_RPC_RE.test(msg)) {
+        console.warn('[ODOO-PUSH RPC] ' + model + '.' + method + ' transiente (' + msg.slice(0, 120) +
+          ') — tentativa ' + (tentativas + 1) + '/3 em ' + (tentativas * 2500) + 'ms');
+        return new Promise(function(res) { setTimeout(res, tentativas * 2500); }).then(rodar);
+      }
+      throw e;
+    });
+  }
+  return rodar();
 }
 
 /**

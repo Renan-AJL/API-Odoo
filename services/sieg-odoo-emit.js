@@ -348,14 +348,94 @@ function authenticate(client, db, login, password) {
   });
 }
 
+// AJL 10/12/2026 — TRANSIENTES RPC: respostas nao-XML (pagina HTML de erro do
+// proxy/Odoo sob rajada) chegavam ao parser xmlrpc como "Unknown XML-RPC tag
+// 'TITLE'" e derrubavam passos criticos em silencio (ex.: rename da fatura —
+// causa raiz da numeracao deslocada). Retentativa curta so para esses casos.
+var TRANSIENT_RPC_RE = /Unknown XML-RPC tag|not well-formed|non-XML|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|socket hang up|aborted|Bad Gateway|HTTP 50[23]/i;
+
 function executeKw(client, db, uid, password, model, method, args, kwargs) {
-  return new Promise(function(resolve, reject) {
-    var params = [db, uid, password, model, method, args || []];
-    if (kwargs) params.push(kwargs);
-    client.models.methodCall('execute_kw', params, function(err, result) {
-      if (err) reject(new Error(model + '.' + method + ': ' + (err.message || JSON.stringify(err))));
-      else resolve(result);
+  var tentativas = 0;
+  function umaVez() {
+    return new Promise(function(resolve, reject) {
+      var params = [db, uid, password, model, method, args || []];
+      if (kwargs) params.push(kwargs);
+      client.models.methodCall('execute_kw', params, function(err, result) {
+        if (err) reject(new Error(model + '.' + method + ': ' + (err.message || JSON.stringify(err))));
+        else resolve(result);
+      });
     });
+  }
+  function rodar() {
+    tentativas++;
+    return umaVez().catch(function(e) {
+      var msg = String((e && e.message) || '');
+      if (tentativas < 3 && TRANSIENT_RPC_RE.test(msg)) {
+        console.warn('[RPC] ' + model + '.' + method + ' transiente (' + msg.slice(0, 120) + ') — tentativa ' +
+          (tentativas + 1) + '/3 em ' + (tentativas * 2500) + 'ms');
+        return new Promise(function(res) { setTimeout(res, tentativas * 2500); }).then(rodar);
+      }
+      throw e;
+    });
+  }
+  return rodar();
+}
+
+// ============================================================
+// AJL 10/12/2026 — Alinha o nome da fatura ao nNF REAL autorizado.
+// O numero vem da CHAVE SEFAZ (pos. 26-34 de 44), fonte de verdade — quando
+// o SIEG renumera a NF (contador interno dele adiante do nosso), o nome
+// acompanha a NF que saiu de fato. Casos reais de 09/12/2026 corrigidos no
+// Odoo: 75046->75056, 75038->75049, 75070->75080, 75084->75086, 75086->75087.
+// Colisao de nome (fatura caixa PIX/cartao SEM NF-e segurando o numero):
+// a bloqueadora (sem chave) vira 'PRV-<ref>' — mesma convencao da regra
+// anti-fantasma do Odoo (SA 1605) — e o rename e refeito. Se a bloqueadora
+// TEM chave (NF autorizada de verdade), o rename e abortado com log claro.
+// ============================================================
+function alinharNomeFatura(client, db, uid, pwd, moveId, move, nNFNum) {
+  var nomeNovo = 'NFe ' + String(nNFNum).padStart(8, '0');
+  if (String((move && move.name) || '').trim() === nomeNovo) return Promise.resolve(false);
+  function tentar() {
+    return executeKw(client, db, uid, pwd, 'account.move', 'write', [[moveId], { name: nomeNovo }])
+      .then(function() {
+        console.log('[SIEG-EMIT] Fatura renomeada: ' + ((move && move.name) || moveId) +
+          ' -> ' + nomeNovo + ' (nNF real da chave)');
+        return true;
+      });
+  }
+  return tentar().catch(function(eRen) {
+    var msg = String((eRen && eRen.message) || '');
+    if (!/unique|duplicat|ja existe|already exists|integrity|constraint/i.test(msg)) throw eRen;
+    console.warn('[SIEG-EMIT] Renome colidiu com "' + nomeNovo + '" — verificando bloqueadora');
+    return executeKw(client, db, uid, pwd, 'account.move', 'search', [[
+      ['name', '=', nomeNovo], ['id', '!=', moveId], ['state', '!=', 'cancel']]], { limit: 5 })
+      .then(function(bloqIds) {
+        if (!bloqIds || !bloqIds.length) throw eRen;
+        return executeKw(client, db, uid, pwd, 'account.move', 'read',
+          [bloqIds, ['name', 'ref', 'x_studio_nfe_chave']]);
+      })
+      .then(function(bloqs) {
+        var semChave = (bloqs || []).filter(function(b) { return !b.x_studio_nfe_chave; });
+        if (semChave.length !== (bloqs || []).length) {
+          console.warn('[SIEG-EMIT] Bloqueadora de "' + nomeNovo + '" tem chave SEFAZ — rename abortado');
+          throw eRen;
+        }
+        var p = Promise.resolve();
+        semChave.forEach(function(b) {
+          var ref = String(b.ref || '').trim();
+          var nomePrv = 'PRV-' + (ref && !/^\d+$/.test(ref) ? ref : 'FAT' + b.id);
+          if (nomePrv === b.name) return;
+          p = p.then(function() {
+            return executeKw(client, db, uid, pwd, 'account.move', 'write', [[b.id], { name: nomePrv }])
+              .then(function() {
+                console.log('[SIEG-EMIT] Fatura fantasma #' + b.id + ' (' + b.name + ') -> ' + nomePrv +
+                  ' (liberou ' + nomeNovo + ')');
+              });
+          });
+        });
+        return p;
+      })
+      .then(tentar);
   });
 }
 
@@ -1805,27 +1885,33 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
     }
 
     // Increment NF number (only on authorization) — SYNC DA NUMERACAO:
-    // o contador fica SEMPRE com o numero da ultima NF autorizada, mesmo
-    // que tenha sido avancado pelo retry de duplicidade.
+    // AJL 10/12/2026 — o contador segue o nNF REAL autorizado (chave pos.
+    // 26-34), nao o numero solicitado: quando o SIEG renumera, o contador
+    // antigo fazia a proxima NF pedir numero ja usado (e o SIEG renumerava
+    // de novo, perpetuando o deslocamento de numeracao).
+    var nNFRealChave = 0;
+    if (info.chave) {
+      var chD = String(info.chave).replace(/\D/g, '');
+      if (chD.length === 44) nNFRealChave = parseInt(chD.slice(25, 34), 10) || 0;
+    }
+    var numAutorizado = nNFRealChave || nextNum;
     try {
       var companyUpdate = {};
-      companyUpdate[numField] = nextNum;
+      companyUpdate[numField] = numAutorizado;
       await executeKw(client, db, uid, pwd, 'res.company', 'write', [[companyId], companyUpdate]);
-      console.log('[SIEG-EMIT] Sequencia ' + numField + ' = ' + nextNum);
+      console.log('[SIEG-EMIT] Sequencia ' + numField + ' = ' + numAutorizado +
+        (nNFRealChave && nNFRealChave !== nextNum ? ' (nNF REAL da chave; pedido era ' + nextNum + ')' : ''));
     } catch (seqErr) {
       console.error('[SIEG-EMIT] Erro ao atualizar sequencia:', seqErr.message);
     }
 
-    // RENOMEIA A FATURA (demanda 3): o nome da fatura ('NFe 000NNNNN') passa a
-    // seguir EXATAMENTE o numero da NF autorizada — acaba a confusao entre
-    // numero da fatura no Odoo e numero real da NF (caso da 72902 vs 72906).
+    // RENOMEIA A FATURA (demanda 3): o nome da fatura ('NFe 000NNNNN') segue o
+    // nNF REAL da chave SEFAZ (nao o numero solicitado) — acaba a confusao
+    // entre numero da fatura no Odoo e numero real da NF. AJL 10/12/2026:
+    // usa alinharNomeFatura (chave como fonte + fallback PRV- em colisao).
     if (tipo === 'nfe') {
       try {
-        var nomeEsperado = 'NFe ' + String(nextNum).padStart(8, '0');
-        if (String(move.name || '').trim() !== nomeEsperado) {
-          await executeKw(client, db, uid, pwd, 'account.move', 'write', [[moveId], { name: nomeEsperado }]);
-          console.log('[SIEG-EMIT] Fatura renomeada: ' + move.name + ' -> ' + nomeEsperado + ' (alinhada a NF autorizada)');
-        }
+        await alinharNomeFatura(client, db, uid, pwd, moveId, move, numAutorizado);
       } catch (eRen) {
         console.warn('[SIEG-EMIT] Nao foi possivel renomear a fatura (nao critico): ' + eRen.message);
       }
@@ -1847,7 +1933,11 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   await writeStatusSafe(client, db, uid, pwd, moveId, tipo, updateVals);
   console.log('[SIEG-EMIT] Fatura atualizada (' + (Date.now() - t0) + 'ms desde o inicio)');
 
-  var faturaNameFinal = tipo === 'nfe' ? ('NFe ' + String(nextNum).padStart(8, '0')) : move.name;
+  // AJL 10/12/2026 — nome final segue o nNF real quando calculado (sucesso
+  // direto); nos demais caminhos (falha / aguardando SIEG) mantem nextNum.
+  var faturaNameFinal = tipo === 'nfe'
+    ? ('NFe ' + String((typeof numAutorizado === 'number' && numAutorizado ? numAutorizado : nextNum)).padStart(8, '0'))
+    : move.name;
 
   // 12-A. AUTO-BOLETO ANTES DA DANFE (AJL 25/11/2026 — "boletos no mesmo e-mail
   // da DANFE"): quando a emissao veio do botao "Emitir NF e Boleto", os boletos
@@ -3595,7 +3685,8 @@ async function verificarTransferenciasSieg() {
           console.error('[SIEG-EMIT] [TRANSF-FLN] contador empresa: ' + eSeq.message);
         }
         if (String(mv.name || '').trim() !== nomeNovo) {
-          try { await executeKw(client, db, uid, pwd, 'account.move', 'write', [[mv.id], { name: nomeNovo }]); } catch (eN) {}
+          try { await alinharNomeFatura(client, db, uid, pwd, mv.id, mv, nNFNum); }
+          catch (eN) { console.warn('[SIEG-EMIT] [TRANSF-FLN] renome da fatura ' + mv.name + ' -> ' + nomeNovo + ' falhou: ' + (eN && eN.message)); }
         }
         // AJL 05/11 (v1.2.19) — anexa XML autorizado + DANFE (paridade com o fluxo SEFAZ-direta)
         try {
