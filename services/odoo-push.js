@@ -158,6 +158,25 @@ async function pushBoletosToOdoo(pushData) {
     var faturaNameSafe = faturaName ? faturaName.replace(/[^a-zA-Z0-9\-_]/g, '_') : 'Fatura';
     var totalAttachments = 0;
 
+    // === AJL 10/12/2026 — gravar x_studio_itau_nosso_numero ANTES dos PDFs ===
+    // A automacao 1737 dispara na chegada de cada attachment 'Boleto_*' e filtra
+    // os PDFs pelo Nosso Numero ATUAL da fatura (para o 2o e-mail de boletos nao
+    // levar PDF de emissao anterior). Se o campo so e gravado DEPOIS do loop de
+    // PDFs, o gatilho nao tem os NNs e o 2o e-mail nunca sai.
+    var nnPre = [];
+    for (var ip = 0; ip < boletos.length; ip++) {
+      if (boletos[ip].nosso_numero) nnPre.push(boletos[ip].nosso_numero);
+    }
+    if (nnPre.length > 0) {
+      try {
+        await executeKw(client, odooConfig.db, uid, odooConfig.password, 'account.move', 'write',
+          [[recordId], { x_studio_itau_nosso_numero: nnPre.join(' | ') }]);
+        console.log('[ODOO-PUSH] nosso_numero gravado ANTES dos PDFs (' + nnPre.length + ' NN)');
+      } catch (ePre) {
+        console.warn('[ODOO-PUSH] nosso_numero pre-loop falhou (seguira no bloco final): ' + ePre.message);
+      }
+    }
+
     // Processar cada boleto
     for (var i = 0; i < boletos.length; i++) {
       var bol = boletos[i];
