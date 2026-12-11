@@ -193,6 +193,14 @@ const config = {
 
   // --- CEP Webhook (segredo exclusivo para automacao Python do Odoo) ---
   cepWebhookSecret: process.env.CEP_WEBHOOK_SECRET || '',
+
+  // --- CrediPay / Credix (boletos BolePix, antecipação D+1) ---
+  credix: {
+    apiKey: process.env.CREDIX_API_KEY || '',
+    baseUrl: process.env.CREDIX_BASE_URL || 'https://api.pre.credix.finance',
+    sellerTaxId: process.env.CREDIX_SELLER_TAXID || '22603750000190',
+    processingMode: process.env.CREDIX_PROCESSING_MODE || 'DDF',
+  },
 };
 
 // Warnings
@@ -204,5 +212,6 @@ if (!config.rede.chaveIntegracao) console.warn('[CONFIG] REDE_CHAVE_INTEGRACAO n
 if (!config.cnpjaApiToken && !process.env.CONSULTAR_IO_TOKEN) {
   console.warn('[CONFIG] Sem CNPJA_API_TOKEN nem CONSULTAR_IO_TOKEN - IE ficara indisponivel');
 }
+if (!config.credix.apiKey) console.warn('[CONFIG] CREDIX_API_KEY nao definida - boletos CrediPay indisponiveis');
 
 module.exports = config;

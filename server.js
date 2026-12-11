@@ -88,7 +88,7 @@ app.get('/', (req, res) => res.redirect('/admin'));
 // AJL 04/11/2026: JSON de versao acessivel (o GET / redireciona ao painel e a
 // rota JSON da raiz era codigo morto — travava a conferencia de deploy).
 app.get('/version', (req, res) => {
-  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.55-numeracao-chave-email-boletos', status: 'online' });
+  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.56-credix-taxa', status: 'online' });
 });
 app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/cnpj', cnpjRoutes);
@@ -110,13 +110,16 @@ app.use('/api/v1/admin', odooAdminRoutes);
 const nfEntradaRoutes = require('./routes/nf-entrada');
 app.use('/api/v1/nf-entrada', nfEntradaRoutes);
 app.use('/api/v1/fabricacao', fabricacaoRoutes);
+// AJL 11/12/2026: boletos CrediPay (faturas com forma Credix) — Emitir/Cancelar/Status
+const credixRoutes = require('./routes/credix');
+app.use('/api/v1/credix', credixRoutes);
 app.use('/callback/sieg', siegRoutes);
 
 // --- Root ---
 app.get('/', (req, res) => {
   res.json({
     service: 'Odoo Middleware Unificado',
-    version: '1.2.55-numeracao-chave-email-boletos',
+    version: '1.2.56-credix-taxa',
     empresa: config.empresa.nome,
     status: 'online',
     odoo_push: config.odoo.enabled ? 'ATIVO' : 'DESATIVADO',

@@ -53,6 +53,18 @@ services:
         sync: false
       - key: ODOO_API_KEY
         sync: false
+      # --- CrediPay / Credix (boletos BolePix) ---
+      # Chave de STAGING (Marcus 11/12/2026): só api.pre.credix.finance.
+      # Quando a CrediPay liberar a chave de PRODUÇÃO, trocar a URL abaixo
+      # para https://api.credix.finance e atualizar a chave.
+      - key: CREDIX_API_KEY
+        sync: false
+      - key: CREDIX_BASE_URL
+        value: "https://api.pre.credix.finance"
+      - key: CREDIX_SELLER_TAXID
+        value: "22603750000190"
+      - key: CREDIX_PROCESSING_MODE
+        value: "DDF"
       # --- TudoEntregue: polling de situacao (TE -> Odoo, Status da fabricacao) ---
       - key: TE_SITUATION_POLL_MS
         value: "300000"
