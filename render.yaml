@@ -65,6 +65,10 @@ services:
         value: "22603750000190"
       - key: CREDIX_PROCESSING_MODE
         value: "DDF"
+      # Secret Svix dos webhooks CrediPay (portal do vendedor -> aba Webhooks).
+      # Sem configurar, o /webhook aceita eventos sem verificação (staging).
+      - key: CREDIX_WEBHOOK_SECRET
+        sync: false
       # --- TudoEntregue: polling de situacao (TE -> Odoo, Status da fabricacao) ---
       - key: TE_SITUATION_POLL_MS
         value: "300000"

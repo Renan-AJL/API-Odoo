@@ -4,9 +4,11 @@
  * Chamado pelas Server Actions do Odoo (Emitir/Cancelar Boleto Credix)
  * e pelo cron "AJL · Confirmar Baixa CrediPay" (30 min).
  *
- *   POST /api/v1/credix/processar       {odoo_id, forma}
- *   POST /api/v1/credix/cancelar        {odoo_id}
- *   GET  /api/v1/credix/status/:odooId
+ *   POST /api/v1/credix/processar       {odoo_id, forma}   — cria pedido + captura NF
+ *   POST /api/v1/credix/capturar        {odoo_id}          — envia/recaptura o XML da NF
+ *   POST /api/v1/credix/cancelar        {odoo_id}          — cancel ANTES da NF, refund APÓS
+ *   GET  /api/v1/credix/status/:odooId                     — status + auto-capture (cron)
+ *   POST /api/v1/credix/webhook                            — webhooks CrediPay (Svix)
  *   GET  /api/v1/credix/ping            — testa a chave e o ambiente
  *
  * Credenciais: env CREDIX_API_KEY + CREDIX_BASE_URL (staging/produção).
@@ -34,7 +36,7 @@ function lerFatura(odooId) {
   return odooExec('account.move', 'search_read', [[['id', '=', odooId]]], {
     fields: ['name', 'move_type', 'state', 'amount_total', 'amount_residual',
       'partner_id', 'invoice_line_ids', 'x_studio_forma_de_pagamento',
-      'x_studio_nfe_status', 'x_studio_credix_order_id', 'x_studio_credix_cancelado'],
+      'x_studio_nfe_status', 'x_studio_nfe_chave', 'x_studio_credix_order_id', 'x_studio_credix_cancelado'],
     limit: 1,
   }).then(function(rows) {
     if (!rows || !rows.length) throw new Error('Fatura ' + odooId + ' não encontrada no Odoo');
@@ -106,6 +108,140 @@ function msgErroCredix(e) {
 }
 
 // ============================================================
+// v1.2.60 — PRÉ-REQUISITO DE LIMITE (suporte CrediPay 11/12/2026):
+// "O POST v2/orders reserva o limite no momento da criação... Só
+// ofereçam a CrediPay quando o valor e as condições estiverem
+// dentro do que foi aprovado." GET /v2/buyers devolve o limite
+// DISPONÍVEL e o prazo máximo aprovado — checamos ANTES de criar
+// o pedido para o 4XX nunca acontecer.
+// ============================================================
+function moeda(cents) {
+  return 'R$ ' + ((parseInt(cents, 10) || 0) / 100).toFixed(2).replace('.', ',');
+}
+
+function checarComprador(buyer, valorCents, maiorTermDays) {
+  var nome = buyer.name || buyer.taxId;
+  if (buyer.onboarded === false) {
+    return 'Cliente ' + nome + ' ainda NÃO concluiu o onboarding na CrediPay (cadastro incompleto). Peça ao gerente de conta para concluir a análise antes de emitir.';
+  }
+  if (buyer.inactive) {
+    return 'Cliente ' + nome + ' está marcado como INATIVO na CrediPay. Resolva com o gerente de conta antes de emitir.';
+  }
+  if (buyer.needMoreInfo) {
+    return 'Cliente ' + nome + ' precisa complementar informações financeiras na CrediPay' + (buyer.reason ? ' (motivo: ' + buyer.reason + ')' : '') + '. Use o link de documentos do portal / Open Finance e tente de novo depois.';
+  }
+  if (buyer.frozen) {
+    return 'Cliente ' + nome + ' está BLOQUEADO na CrediPay (frozen — parcelas em atraso no grupo econômico). Resolva com o gerente de conta antes de emitir.';
+  }
+  var disp = parseInt(buyer.availableCreditLimitAmountCents || 0, 10);
+  if (disp < valorCents) {
+    return 'Limite de crédito CrediPay INSUFICIENTE para ' + nome + ': disponível ' + moeda(disp) + ', pedido ' + moeda(valorCents) + '. Opções: pedir aumento de limite (portal ou POST /v2/credit-limit/increase), reduzir o valor ou a forma de pagamento.';
+  }
+  var prazo = parseInt(buyer.maxPaymentTermDays || 0, 10);
+  if (maiorTermDays && prazo && maiorTermDays > prazo) {
+    return 'Prazo da forma de pagamento excede o aprovado para ' + nome + ': a forma exige ' + maiorTermDays + ' dias, o cliente está aprovado até ' + prazo + ' dias. Use uma forma Credix menor (30D/30/60/...) ou peça ampliação de prazo.';
+  }
+  return null;
+}
+
+// ============================================================
+// v1.2.60 — XML da NF-e AUTORIZADA para o capture. Fontes, em ordem:
+//   1. Anexos XML da própria fatura (o fluxo SEFAZ-direta anexa o
+//      nfeProc autorizado como 'NF-e_*.xml' — mesmo caminho da
+//      transferência FLN)
+//   2. Cofre SIEG (api.sieg.com/api/v1/baixar-xmls) pela chave de 44
+// O XML precisa ter protNFe com cStat 100 (autorizada) — a CrediPay
+// rejeita rascunho (NFE_PARSE_ERROR / validation.failed).
+// ============================================================
+function validarXmlNfe(buf) {
+  var s = buf.toString('utf-8');
+  if (s.indexOf('<protNFe') === -1) return { ok: false, motivo: 'sem protocolo SEFAZ (protNFe)' };
+  var m = s.match(/<cStat>\s*(\d+)\s*<\/cStat>/);
+  if (!m) return { ok: false, motivo: 'protocolo sem cStat' };
+  if (m[1] !== '100') return { ok: false, motivo: 'cStat ' + m[1] + ' (não autorizada)' };
+  return { ok: true };
+}
+
+async function obterXmlNfeFatura(odooId, chave) {
+  var rejeitado = null;
+  var atts = [];
+  try {
+    atts = await odooExec('ir.attachment', 'search_read',
+      [['res_model', '=', 'account.move'], ['res_id', '=', odooId], ['mimetype', '=', 'application/xml']],
+      { fields: ['id', 'name'], order: 'create_date desc', limit: 10 });
+  } catch (eAtt) {
+    logger.error('[CREDIX] busca de anexos XML falhou fatura ' + odooId + ': ' + eAtt.message);
+  }
+  if (atts && atts.length) {
+    // prioriza o anexo que começa com NF-e_ (nfeProc) sobre outros XMLs
+    var ordenados = atts.slice().sort(function(a, b) {
+      var pa = (a.name || '').indexOf('NF-e') === 0 ? 0 : 1;
+      var pb = (b.name || '').indexOf('NF-e') === 0 ? 0 : 1;
+      return pa - pb;
+    });
+    var dados = await odooExec('ir.attachment', 'read', [ordenados.map(function(a) { return a.id; })],
+      { fields: ['id', 'name', 'raw'] });
+    for (var i = 0; i < (dados || []).length; i++) {
+      var buf = Buffer.from(String((dados[i].raw || '') + ''), 'base64');
+      var v = validarXmlNfe(buf);
+      if (v.ok) return { xml: buf, origem: 'anexo_odoo', nome: dados[i].name || 'NF-e.xml' };
+      if (!rejeitado) rejeitado = { nome: dados[i].name || '?', motivo: v.motivo };
+    }
+  }
+  if (chave && chave.length === 44) {
+    try {
+      var { baixarXmlsSieg } = require('../services/sieg-api');
+      var sacado = await baixarXmlsSieg(7, 500);
+      if (sacado && sacado.sucesso && sacado.itens) {
+        for (var j = 0; j < sacado.itens.length; j++) {
+          var it = sacado.itens[j];
+          if (it.chave === chave && it.xml) {
+            var buf2 = Buffer.from(String(it.xml), 'utf-8');
+            var v2 = validarXmlNfe(buf2);
+            if (v2.ok) return { xml: buf2, origem: 'cofre_sieg', nome: 'NF-e ' + chave };
+          }
+        }
+      }
+    } catch (eSieg) {
+      logger.error('[CREDIX] cofre SIEG falhou fatura ' + odooId + ': ' + eSieg.message);
+    }
+  }
+  var msg = 'XML da NF-e autorizada não encontrado para o capture (anexos da fatura + cofre SIEG dos últimos 7 dias)';
+  if (rejeitado) msg += ' — anexo "' + rejeitado.nome + '" rejeitado: ' + rejeitado.motivo;
+  throw new Error(msg);
+}
+
+// ============================================================
+// v1.2.60 — CAPTURA: pedido confirmado (Accepted/WaitingForInvoice)
+// → envia o XML da NF-e autorizada → CrediPay valida assíncrono →
+// boletos nascem no Captured. Após validation.failed o MESMO pedido
+// aceita nova captura (permitirRecusa=true na rota manual).
+// ============================================================
+var STATUS_CAPTURAVEIS = ['Accepted', 'WaitingForInvoice'];
+var STATUS_CAPTURAVEIS_REENVIO = ['Accepted', 'WaitingForInvoice', 'ValidationFailed', 'NfValidationFailed'];
+
+async function capturarFatura(inv, orderAtual, permitirRecusa) {
+  var orderId = (orderAtual && orderAtual.id) || inv.x_studio_credix_order_id;
+  if (!orderId) throw new Error('Fatura sem pedido CrediPay para capturar.');
+  var order = orderAtual || await credix.obterPedido(orderId);
+  var st = String(order.displayStatus || order.status || '');
+  var permitidos = permitirRecusa ? STATUS_CAPTURAVEIS_REENVIO : STATUS_CAPTURAVEIS;
+  if (['Captured', 'PartiallyCaptured'].indexOf(st) !== -1) {
+    return { order: order, acao: 'ja_capturado' };
+  }
+  if (permitidos.indexOf(st) === -1) {
+    return { order: order, acao: 'aguardando', status: st };
+  }
+  var chave = String(inv.x_studio_nfe_chave || '').replace(/\D/g, '');
+  var achado = await obterXmlNfeFatura(inv.id, chave);
+  await credix.capturarPedido(orderId, achado.xml, 'NFe_' + (inv.name || inv.id) + '.xml');
+  logger.info('[CREDIX] capture enviado pedido ' + orderId + ' fatura ' + inv.id + ' (XML ' + achado.origem + ')');
+  var orderDepois;
+  try { orderDepois = await credix.obterPedido(orderId); } catch (eRe) { orderDepois = null; }
+  return { order: orderDepois || order, acao: 'capturado', origem_xml: achado.origem };
+}
+
+// ============================================================
 // POST /processar — cria o pedido CrediPay da fatura
 // ============================================================
 router.post('/processar', apiKeyAuth, async function(req, res) {
@@ -134,24 +270,28 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
 
     // o "comprador" (buyer) da CrediPay é o CLIENTE da AJL — quem paga os
     // boletos; a AJL é o "vendedor" (seller) e recebe o valor adiantado.
-    // Cadastro/limite do cliente é pelo portal/gerente (a API não analisa).
     var buyer = await credix.buscarComprador(buyerTaxId);
     if (!buyer) {
       return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' ainda não tem cadastro/limite aprovado na CrediPay. A CrediPay chama o cliente de "comprador" (buyer) — é o cliente que paga os boletos; a AJL é o "vendedor" e recebe adiantado. Cadastre o cliente no portal/gerente da conta da CrediPay (com análise de limite) e clique Emitir de novo.', credix_code: 'BUYER_NOT_FOUND' });
     }
-    if (buyer.frozen) {
-      return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' está com cadastro bloqueado (frozen) na CrediPay — resolva com o gerente da conta antes de emitir.', credix_code: 'BUYER_FROZEN' });
+
+    // v1.2.60: base dos boletos definida ANTES das parcelas — a checagem de
+    // limite/prazo do comprador (pré-requisito do POST /v2/orders) usa este valor
+    var baseValor = (inv.amount_residual > 0.01 && inv.amount_residual < inv.amount_total - 0.01)
+      ? inv.amount_residual : inv.amount_total;
+    var parcelas = credix.montarInstallments(forma, credix.centavos(baseValor));
+    var maiorTerm = Math.max.apply(null, parcelas.cfg.termDays);
+    // Pré-requisito do suporte: o POST /v2/orders reserva o limite — checar o
+    // limite DISPONÍVEL e o prazo aprovado ANTES, para o 4XX nunca acontecer
+    var bloqueio = checarComprador(buyer, credix.centavos(baseValor), maiorTerm);
+    if (bloqueio) {
+      return res.json({ success: false, message: bloqueio, credix_code: 'BUYER_LIMITE_PRAZO' });
     }
 
     var contato = contatoInfo(parceiro);
     if (contato.erro) return res.json({ success: false, message: contato.erro });
     var entrega = localEntrega(parceiro);
     if (entrega.erro) return res.json({ success: false, message: entrega.erro });
-
-    // base dos boletos: valor em aberto (se houver pagamento parcial, financia o restante)
-    var baseValor = (inv.amount_residual > 0.01 && inv.amount_residual < inv.amount_total - 0.01)
-      ? inv.amount_residual : inv.amount_total;
-    var parcelas = credix.montarInstallments(forma, credix.centavos(baseValor));
 
     var linhas = await lerLinhas(inv.invoice_line_ids);
     var items = linhas.slice(0, 100).map(function(l) {
@@ -182,15 +322,41 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     };
 
     var order = await credix.criarPedido(payload);
-    logger.info('[CREDIX] pedido criado fatura ' + odooId + ' -> ' + order.id);
+    logger.info('[CREDIX] pedido criado fatura ' + odooId + ' -> ' + order.id + ' status ' + (order.displayStatus || order.status));
+
+    // v1.2.60 — se o pedido JÁ nasceu confirmado (Accepted/WaitingForInvoice),
+    // captura o XML da NF-e autorizada IMEDIATAMENTE: é o envio da NF que faz
+    // os boletos nascerem (order.captured). Se nasceu Created (televendas),
+    // o cliente confirma por e-mail e o ciclo automático de 30 min captura.
+    var captura = null;
+    try {
+      captura = await capturarFatura(inv, order, false);
+      if (captura && captura.order) order = captura.order;
+    } catch (eCap) {
+      logger.error('[CREDIX] capture imediato falhou fatura ' + odooId + ': ' + eCap.message);
+      captura = { acao: 'erro', erro: eCap.message };
+    }
+    var stFinal = String(order.displayStatus || order.status || '');
+    var feesProc = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
+    var extra = '<b>Parcelas:</b> ' + parcelas.cfg.parcelas
+      + ' · Base dos boletos: R$ ' + baseValor.toFixed(2).replace('.', ',');
+    if (captura && captura.acao === 'capturado') {
+      extra += '<br/><b>NF-e ENVIADA à CrediPay</b> (capture — XML ' + captura.origem_xml + '). Boletos nascem após a validação (order.captured).';
+    } else if (captura && captura.acao === 'erro') {
+      extra += '<br/><b>Captura da NF-e falhou:</b> ' + captura.erro + ' — o ciclo automático de 30 min vai tentar de novo.';
+    } else if (captura && captura.acao === 'aguardando') {
+      extra += '<br/>Pedido aguardando ACEITE do cliente na CrediPay (e-mail enviado a ele) — NF-e será capturada automaticamente quando aceitar.';
+    }
     return res.json({
       success: true,
       order_id: order.id,
-      status_credipay: order.displayStatus || order.status,
-      status_odoo: credix.mapStatus(order.displayStatus || order.status),
-      resumo: credix.resumoPedido(order, '<b>Parcelas:</b> ' + parcelas.cfg.parcelas
-        + ' · Base dos boletos: R$ ' + baseValor.toFixed(2).replace('.', ',')),
+      status_credipay: stFinal,
+      status_odoo: credix.mapStatus(stFinal),
+      taxa_efetiva: feesProc ? Math.round(feesProc.totalFee * 10000) / 100 : null,
+      resumo: credix.resumoPedido(order, extra),
       boletos_html: credix.boletosHtml(order),
+      mensagem_operacional: credix.mensagemOperacional(stFinal),
+      credix_capture: captura,
     });
   } catch (e) {
     logger.error('[CREDIX] processar fatura ' + odooId + ': ' + e.message);
@@ -200,7 +366,8 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
 });
 
 // ============================================================
-// POST /cancelar — cancela o pedido CrediPay da fatura
+// POST /cancelar — antes da NF: CANCEL; após a captura: REEMBOLSO
+// (o SA no Odoo já documenta "decide o middleware" — agora decide)
 // ============================================================
 router.post('/cancelar', apiKeyAuth, async function(req, res) {
   var odooId = parseInt((req.body && req.body.odoo_id) || 0, 10);
@@ -211,15 +378,29 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
     if (!orderId) {
       return res.json({ success: false, message: 'Fatura ' + (inv.name || odooId) + ' não tem pedido CrediPay para cancelar.' });
     }
-    await credix.cancelarPedido(orderId);
     var order = await credix.obterPedido(orderId);
-    logger.info('[CREDIX] pedido cancelado fatura ' + odooId + ' -> ' + orderId);
+    var st = String(order.displayStatus || order.status || '');
+    var acaoUsada;
+    if (['Captured', 'PartiallyCaptured'].indexOf(st) !== -1) {
+      // já capturado: cancel não é permitido — a volta é REEMBOLSO integral
+      var valorReemb = parseInt(order.totalAmountCents || 0, 10);
+      await credix.reembolsarPedido(orderId, valorReemb);
+      acaoUsada = 'reembolso';
+      logger.info('[CREDIX] reembolso pedido ' + orderId + ' fatura ' + odooId + ' (' + valorReemb + ' cents)');
+    } else {
+      await credix.cancelarPedido(orderId);
+      acaoUsada = 'cancelamento';
+      logger.info('[CREDIX] pedido cancelado fatura ' + odooId + ' -> ' + orderId);
+    }
+    order = await credix.obterPedido(orderId);
+    var stDepois = String(order.displayStatus || order.status || '');
     return res.json({
       success: true,
-      status_credipay: order.displayStatus || order.status,
-      status_odoo: 'cancelado',
-      resumo: '<b>Pedido CrediPay cancelado:</b> ' + orderId + '<br/>'
-        + credix.resumoPedido(order),
+      acao: acaoUsada,
+      status_credipay: stDepois,
+      status_odoo: acaoUsada === 'reembolso' ? (credix.mapStatus(stDepois) === 'capturado' ? 'reembolso_total' : credix.mapStatus(stDepois)) : 'cancelado',
+      resumo: '<b>Pedido CrediPay ' + (acaoUsada === 'reembolso' ? 'REEMBOLSO integral solicitado' : 'cancelado') + ':</b> ' + orderId + '<br/>'
+        + credix.resumoPedido(order, acaoUsada === 'reembolso' ? 'O valor volta conforme as regras da CrediPay (verificar com o gerente se já houve desembolso).' : ''),
     });
   } catch (e) {
     logger.error('[CREDIX] cancelar fatura ' + odooId + ': ' + e.message);
@@ -228,7 +409,55 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
 });
 
 // ============================================================
+// POST /capturar (v1.2.60) — envia/recaptura o XML da NF-e do pedido
+// já criado: uso manual após corrigir uma order.validation.failed,
+// ou quando o capture imediato do /processar não conseguiu rodar.
+// ============================================================
+router.post('/capturar', apiKeyAuth, async function(req, res) {
+  var odooId = parseInt((req.body && req.body.odoo_id) || 0, 10);
+  if (!odooId) return res.json({ success: false, message: 'odoo_id obrigatório' });
+  try {
+    var inv = await lerFatura(odooId);
+    if (!inv.x_studio_credix_order_id) {
+      return res.json({ success: false, message: 'Fatura ' + (inv.name || odooId) + ' não tem pedido CrediPay — clique Emitir Boleto Credix primeiro.' });
+    }
+    if (inv.x_studio_nfe_status !== 'autorizada') {
+      return res.json({ success: false, message: 'A NF-e da fatura ' + (inv.name || odooId) + ' não está autorizada (' + (inv.x_studio_nfe_status || '—') + ').' });
+    }
+    var captura = await capturarFatura(inv, null, true); // manual: aceita reenvio após validation.failed
+    var order = captura.order;
+    var st = String(order.displayStatus || order.status || '');
+    var extra = '';
+    if (captura.acao === 'capturado') {
+      extra = '<b>NF-e enviada à CrediPay</b> (capture — XML ' + captura.origem_xml + '). Boletos nascem após a validação (order.captured).';
+    } else if (captura.acao === 'ja_capturado') {
+      extra = 'Pedido já está Captured — boletos já gerados.';
+    } else if (captura.acao === 'aguardando') {
+      extra = 'Pedido em <b>' + captura.status + '</b> — o capture é liberado quando o cliente aceitar (Accepted).';
+    }
+    return res.json({
+      success: true,
+      order_id: order.id,
+      acao: captura.acao,
+      status_credipay: st,
+      status_odoo: credix.mapStatus(st),
+      resumo: credix.resumoPedido(order, extra),
+      boletos_html: credix.boletosHtml(order),
+      mensagem_operacional: credix.mensagemOperacional(st),
+      credix_capture: captura,
+    });
+  } catch (e) {
+    logger.error('[CREDIX] capturar fatura ' + odooId + ': ' + e.message);
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
+  }
+});
+
+// ============================================================
 // GET /status/:odooId — consulta pedido/boletos (cron 30 min + manual)
+// v1.2.60: SE o pedido já foi confirmado (Accepted/WaitingForInvoice)
+// e a NF-e está autorizada, envia o XML (capture) na própria consulta —
+// é isso que faz o cron de 30 min ser completamente automático:
+// cliente aceita → próxima varredura captura a NF → boletos nascem.
 // ============================================================
 router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
   var odooId = parseInt(req.params.odooId, 10);
@@ -240,16 +469,36 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
       return res.json({ success: false, message: 'Fatura ' + (inv.name || odooId) + ' não tem pedido CrediPay.' });
     }
     var order = await credix.obterPedido(orderId);
-    var st = order.displayStatus || order.status;
+    var st = String(order.displayStatus || order.status || '');
+    var captura = null;
+    if (STATUS_CAPTURAVEIS.indexOf(st) !== -1 && inv.x_studio_nfe_status === 'autorizada') {
+      try {
+        captura = await capturarFatura(inv, order, false);
+        if (captura && captura.order) order = captura.order;
+        st = String(order.displayStatus || order.status || '');
+        logger.info('[CREDIX] auto-capture no /status fatura ' + odooId + ': ' + captura.acao);
+      } catch (eCap) {
+        logger.error('[CREDIX] auto-capture falhou fatura ' + odooId + ': ' + eCap.message);
+        captura = { acao: 'erro', erro: eCap.message };
+      }
+    }
     var fees = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
+    var extra = '';
+    if (captura && captura.acao === 'capturado') {
+      extra = '<b>NF-e capturada automaticamente</b> (XML ' + captura.origem_xml + ') — boletos nascem após a validação.';
+    } else if (captura && captura.acao === 'erro') {
+      extra = '<b>Captura da NF-e falhou:</b> ' + captura.erro;
+    }
     return res.json({
       success: true,
       order_id: orderId,
       status_credipay: st,
       status_odoo: credix.mapStatus(st),
       boletos_html: credix.boletosHtml(order),
-      resumo: credix.resumoPedido(order),
+      resumo: credix.resumoPedido(order, extra),
+      mensagem_operacional: credix.mensagemOperacional(st),
       taxa_efetiva: fees ? Math.round(fees.totalFee * 10000) / 100 : null,
+      credix_capture: captura,
     });
   } catch (e) {
     logger.error('[CREDIX] status fatura ' + odooId + ': ' + e.message);

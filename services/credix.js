@@ -8,12 +8,18 @@
  *   - Produção: https://api.credix.finance  (chave liberada pela CrediPay após
  *     validação da integração)
  *
- * Fluxo AJL (botões Emitir/Cancelar Boleto Credix na fatura + cron de segurança):
- *   1. POST /v2/orders            — cria o pedido com parcelas (boletos BolePix)
- *   2. comprador aceita no portal — Accepted
- *   3. POST /v2/invoices/xml      — NF-e autorizada é enviada (rota própria, fase 2)
- *   4. Captured                   — boletos nascem (repayments) com PDF/código de barras
- *   5. CrediPay antecipa D+1, desconta a taxa e repassa o líquido à AJL
+ * Fluxo AJL COMPLETO (v1.2.60, alinhado com o suporte CrediPay de 11/12/2026):
+ *   1. GET  /v2/buyers?taxId=...           — cadastro/elegibilidade/LIMITE disponível/prazo
+ *   2. POST /v2/orders                     — cria o pedido e RESERVA o limite (boletos
+ *      BolePix NÃO nascem aqui — só depois da NF aceita)
+ *   3. Cliente confirma o pedido por e-mail (televendas) — Created → Accepted
+ *      (webhook order.buyer.accepted)
+ *   4. POST /v2/orders/{id}/capture        — XML da NF-e AUTORIZADA pela SEFAZ
+ *      (multipart/form-data campo 'invoice') — validação assíncrona
+ *   5. Captured (webhook order.captured)   — boletos nascem (repayments) e vão
+ *      automaticamente ao comprador; validation.failed = corrigir e recapturar
+ *   6. Cancel antes da NF (cancel) / Reembolso após NF (POST /v2/orders/{id}/refund)
+ *   7. CrediPay antecipa D+1, desconta a taxa e repassa o líquido à AJL
  *
  * Taxas validadas pelo Marcus (09/12/2026) — usadas pela REGRA DO PEDIDO
  * (automação AJL · Credix: taxa por parcelas/margem no Odoo):
@@ -49,6 +55,8 @@ function mapForma(forma) {
 var STATUS_MAP = {
   New: 'criado', Created: 'criado', WaitingForOtp: 'criado',
   Accepted: 'aceito',
+  // v1.2.60: o webhook de aceite dispara com o pedido em WaitingForInvoice —
+  // ambos significam "cliente confirmou, pode enviar a NF"
   WaitingForInvoice: 'aguardando_nf', Validating: 'aguardando_nf',
   Captured: 'capturado', PartiallyCaptured: 'capturado',
   ValidationFailed: 'falha_validacao', NfValidationFailed: 'falha_validacao',
@@ -88,6 +96,20 @@ function baseUrl() {
   return (config.credix && config.credix.baseUrl) || 'https://api.pre.credix.finance';
 }
 
+function trataErro(method, path) {
+  return function(e) {
+    var corpo = (e.response && e.response.data) || {};
+    var msg = corpo.message || e.message;
+    var code = corpo.code || ('HTTP ' + ((e.response && e.response.status) || '???'));
+    var err = new Error('CrediPay [' + code + ']: ' + msg);
+    err.credixCode = corpo.code || null;
+    err.credixContext = corpo.context || (corpo.errors || null);
+    err.httpStatus = (e.response && e.response.status) || null;
+    logger.error('CrediPay ' + method + ' ' + path + ' falhou: ' + msg);
+    throw err;
+  };
+}
+
 function credixRequest(method, path, data, timeoutMs) {
   var key = (config.credix && config.credix.apiKey) || '';
   if (!key) {
@@ -105,17 +127,51 @@ function credixRequest(method, path, data, timeoutMs) {
     },
   }).then(function(r) {
     return r.data;
-  }).catch(function(e) {
-    var corpo = (e.response && e.response.data) || {};
-    var msg = corpo.message || e.message;
-    var code = corpo.code || ('HTTP ' + ((e.response && e.response.status) || '???'));
-    var err = new Error('CrediPay [' + code + ']: ' + msg);
-    err.credixCode = corpo.code || null;
-    err.credixContext = corpo.context || (corpo.errors || null);
-    err.httpStatus = (e.response && e.response.status) || null;
-    logger.error('CrediPay ' + method + ' ' + path + ' falhou: ' + msg);
-    throw err;
-  });
+  }).catch(trataErro(method, path));
+}
+
+// ----------------------------------------------------------
+// CAPTURE (v1.2.60): envia o XML da NF-e AUTORIZADA (nfeProc
+// com protNFe/cStat 100) via multipart/form-data campo 'invoice'.
+// A resposta 200 só significa "captura ACEITA" — a validação final
+// é assíncrona: acompanhar por GET /v2/orders/{id} (Validating →
+// Captured) ou webhook order.captured.
+// ----------------------------------------------------------
+function capturarPedido(orderId, xmlBuffer, filename) {
+  var key = (config.credix && config.credix.apiKey) || '';
+  if (!key) {
+    return Promise.reject(new Error('CREDIX_API_KEY não configurada no serviço'));
+  }
+  if (!Buffer.isBuffer(xmlBuffer) || !xmlBuffer.length) {
+    return Promise.reject(new Error('XML da NF-e vazio — nada a capturar'));
+  }
+  var boundary = '----credixcapture' + Date.now().toString(36) + Math.random().toString(36).slice(2);
+  var head = Buffer.from('--' + boundary + '\r\n'
+    + 'Content-Disposition: form-data; name="invoice"; filename="' + (filename || 'NF-e.xml') + '"\r\n'
+    + 'Content-Type: application/xml\r\n\r\n', 'utf-8');
+  var tail = Buffer.from('\r\n--' + boundary + '--\r\n', 'utf-8');
+  var corpo = Buffer.concat([head, xmlBuffer, tail]);
+  return axios({
+    method: 'POST',
+    url: baseUrl() + '/v2/orders/' + orderId + '/capture',
+    data: corpo,
+    timeout: 90000,
+    headers: {
+      'Accept': 'application/json',
+      'Content-Type': 'multipart/form-data; boundary=' + boundary,
+      'X-CREDIPAY-API-KEY': key,
+    },
+  }).then(function(r) {
+    return r.data;
+  }).catch(trataErro('POST', '/v2/orders/' + orderId + '/capture'));
+}
+
+// REEMBOLSO (pós-capture): o cancelamento só vale ANTES da NF; após
+// capturar, a volta é POST /v2/orders/{id}/refund.
+function reembolsarPedido(orderId, valorCents) {
+  return credixRequest('POST', '/v2/orders/' + orderId + '/refund', {
+    refundAmountCents: parseInt(valorCents, 10),
+  }, 90000);
 }
 
 // ------------------------------------------------------------
@@ -202,6 +258,37 @@ function boletosHtml(order) {
     + linhas + '</table>';
 }
 
+// Mensagem operacional por status do pedido (v1.2.60) — aparece no chatter
+// e na resposta das rotas, explicando O QUE FALTA para o boleto nascer.
+function mensagemOperacional(status) {
+  var st = String(status || '');
+  if (st === 'Created' || st === 'New' || st === 'WaitingForOtp') {
+    return 'Pedido criado e limite reservado na CrediPay. O CLIENTE (comprador CrediPay) recebeu um e-mail da CrediPay para ACEITAR o pedido — os boletos só nascem depois do aceite e da NF-e validada. Quando o cliente aceitar (webhook order.buyer.accepted), o ciclo automático de 30 min envia a NF-e (capture) sem intervenção.';
+  }
+  if (st === 'Accepted' || st === 'WaitingForInvoice') {
+    return 'Pedido CONFIRMADO pelo cliente. Próximo passo: enviar o XML da NF-e autorizada (capture) — é automático quando a NF está autorizada. Os boletos nascem quando a CrediPay valida o XML (status Captured).';
+  }
+  if (st === 'Validating') {
+    return 'XML da NF-e em VALIDAÇÃO na CrediPay. Os boletos nascem quando a validação termina (webhook order.captured) — acompanhado automaticamente a cada 30 min.';
+  }
+  if (st === 'Captured' || st === 'PartiallyCaptured') {
+    return 'NF-e validada e BOLETOS GERADOS — a CrediPay os envia automaticamente ao cliente.';
+  }
+  if (st === 'ValidationFailed' || st === 'NfValidationFailed') {
+    return 'A CrediPay RECUSOU o XML da NF-e (order.validation.failed). Confira o motivo no chatter, corrija e reenvie (nova captura do MESMO pedido — limite continua reservado).';
+  }
+  if (st === 'Cancelled') {
+    return 'Pedido CANCELADO na CrediPay (limite liberado). Para reemitir, clique Emitir Boleto Credix novamente.';
+  }
+  if (st === 'Expired') {
+    return 'Pedido EXPIROU na CrediPay (cliente não aceitou a tempo). Cancele este boleto e emita novamente.';
+  }
+  if (st === 'PartiallyRefunded' || st === 'FullyRefunded') {
+    return 'Pedido com reembolso registrado na CrediPay.';
+  }
+  return '';
+}
+
 // Resumo em HTML para o chatter
 function resumoPedido(order, extra) {
   var fees = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
@@ -228,10 +315,13 @@ module.exports = {
   buscarComprador: buscarComprador,
   criarPedido: criarPedido,
   obterPedido: obterPedido,
+  capturarPedido: capturarPedido,
+  reembolsarPedido: reembolsarPedido,
   cancelarPedido: cancelarPedido,
   buscarPedidos: buscarPedidos,
   montarInstallments: montarInstallments,
   boletosHtml: boletosHtml,
   resumoPedido: resumoPedido,
+  mensagemOperacional: mensagemOperacional,
   baseUrl: baseUrl,
 };
