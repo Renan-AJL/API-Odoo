@@ -83,6 +83,28 @@ function localEntrega(p) {
     postalCode: cep, country: 'Brazil' };
 }
 
+// Erros agregados da CrediPay (ORDER_VALIDATION_AGGREGATE_ERROR traz
+// context/errors[]) — resumimos os itens no texto do erro que chega ao Odoo.
+function msgErroCredix(e) {
+  var msg = e.message;
+  try {
+    var ctx = e.credixContext;
+    var itens = Array.isArray(ctx) ? ctx : (ctx && ctx.errors);
+    if (!itens && ctx && (ctx.message || ctx.error)) itens = [ctx];
+    if (Array.isArray(itens) && itens.length) {
+      var extras = itens.slice(0, 5).map(function(item) {
+        if (!item) return '';
+        if (typeof item === 'string') return item;
+        return item.message || item.error
+          || (item.errorCode ? item.errorCode + ': ' + (item.detail || '') : '')
+          || JSON.stringify(item);
+      }).filter(Boolean);
+      if (extras.length) msg += ' — CrediPay: ' + extras.join(' | ');
+    }
+  } catch (ex) { /* o resumo nunca pode quebrar o retorno do erro */ }
+  return msg;
+}
+
 // ============================================================
 // POST /processar — cria o pedido CrediPay da fatura
 // ============================================================
@@ -110,13 +132,15 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
       return res.json({ success: false, message: 'CNPJ do cliente (' + (parceiro.name || '') + ') inválido ou ausente — a CrediPay precisa do CNPJ completo (14 dígitos).' });
     }
 
-    // comprador precisa estar cadastrado/elegível na CrediPay
+    // o "comprador" (buyer) da CrediPay é o CLIENTE da AJL — quem paga os
+    // boletos; a AJL é o "vendedor" (seller) e recebe o valor adiantado.
+    // Cadastro/limite do cliente é pelo portal/gerente (a API não analisa).
     var buyer = await credix.buscarComprador(buyerTaxId);
     if (!buyer) {
-      return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' ainda não é comprador cadastrado na CrediPay (sem análise de crédito/limite). Peça a análise ao gerente da conta antes de emitir o boleto.', credix_code: 'BUYER_NOT_FOUND' });
+      return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' ainda não tem cadastro/limite aprovado na CrediPay. A CrediPay chama o cliente de "comprador" (buyer) — é o cliente que paga os boletos; a AJL é o "vendedor" e recebe adiantado. Cadastre o cliente no portal/gerente da conta da CrediPay (com análise de limite) e clique Emitir de novo.', credix_code: 'BUYER_NOT_FOUND' });
     }
     if (buyer.frozen) {
-      return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' está bloqueado (frozen) na CrediPay — resolva com o gerente da conta antes de emitir.', credix_code: 'BUYER_FROZEN' });
+      return res.json({ success: false, message: 'Cliente ' + (parceiro.name || buyerTaxId) + ' está com cadastro bloqueado (frozen) na CrediPay — resolva com o gerente da conta antes de emitir.', credix_code: 'BUYER_FROZEN' });
     }
 
     var contato = contatoInfo(parceiro);
@@ -170,7 +194,7 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     });
   } catch (e) {
     logger.error('[CREDIX] processar fatura ' + odooId + ': ' + e.message);
-    return res.json({ success: false, message: e.message, credix_code: e.credixCode || null,
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null,
       credix_context: e.credixContext || null });
   }
 });
@@ -199,7 +223,7 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
     });
   } catch (e) {
     logger.error('[CREDIX] cancelar fatura ' + odooId + ': ' + e.message);
-    return res.json({ success: false, message: e.message, credix_code: e.credixCode || null });
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
   }
 });
 
@@ -229,7 +253,7 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
     });
   } catch (e) {
     logger.error('[CREDIX] status fatura ' + odooId + ': ' + e.message);
-    return res.json({ success: false, message: e.message, credix_code: e.credixCode || null });
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
   }
 });
 
@@ -251,7 +275,8 @@ router.get('/ping', apiKeyAuth, async function(req, res) {
   try {
     var buyer = await credix.buscarComprador((config.credix && config.credix.sellerTaxId) || '22603750000190');
     saida.autenticacao = 'OK';
-    saida.comprador_proprio = buyer ? buyer.name : 'não cadastrado (normal: AJL é o vendedor)';
+    saida.comprador_proprio = buyer ? buyer.name
+      : 'não cadastrado — normal: o "comprador" da CrediPay é o CLIENTE da AJL (AJL é o vendedor)';
     return res.json(saida);
   } catch (e) {
     saida.autenticacao = 'FALHOU';

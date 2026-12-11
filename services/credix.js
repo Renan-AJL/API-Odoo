@@ -180,7 +180,7 @@ function boletosHtml(order) {
   var reps = (order && order.repayments) || [];
   if (!reps.length) {
     return '<p style="margin:4px 0;color:#666">Boletos ainda não foram emitidos — nascem quando o pedido é '
-      + '<b>Captured</b> (após o comprador aceitar e a NF-e ser validada pela CrediPay).</p>';
+      + '<b>Captured</b> (após o cliente aceitar e a NF-e ser validada pela CrediPay).</p>';
   }
   var linhas = reps.map(function(rp) {
     return '<tr>'
@@ -208,7 +208,7 @@ function resumoPedido(order, extra) {
   var linhas = [
     '<b>Pedido CrediPay:</b> ' + (order.id || '—'),
     '<b>Status:</b> ' + (order.displayStatus || order.status || '—'),
-    '<b>Comprador:</b> ' + ((order.buyer && (order.buyer.name + ' (' + order.buyer.taxId + ')')) || '—'),
+    '<b>Cliente (comprador CrediPay):</b> ' + ((order.buyer && (order.buyer.name + ' (' + order.buyer.taxId + ')')) || '—'),
     '<b>Total:</b> ' + fmtMoeda(order.totalAmountCents),
   ];
   if (fees) {
