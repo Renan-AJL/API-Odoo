@@ -43,8 +43,10 @@ function lerFatura(odooId) {
 }
 
 function lerParceiro(partnerId) {
+  // 11/12/2026: este Odoo NAO tem cnpj_cpf/legal_name em res.partner
+  // ("Invalid field" derruba o read inteiro) — o documento vive em vat.
   return odooExec('res.partner', 'read', [[partnerId]], {
-    fields: ['name', 'email', 'phone', 'zip', 'street', 'city', 'state_id', 'cnpj_cpf', 'vat', 'parent_id'],
+    fields: ['name', 'email', 'phone', 'zip', 'street', 'city', 'state_id', 'vat', 'parent_id'],
   }).then(function(rows) { return rows && rows.length ? rows[0] : null; });
 }
 
@@ -57,7 +59,7 @@ function lerLinhas(invoiceLineIds) {
 }
 
 function cnpjParceiro(p) {
-  return credix.soDigitos(p.cnpj_cpf || p.vat || '');
+  return credix.soDigitos(p.vat || p.cnpj_cpf || '');
 }
 
 function contatoInfo(p) {
@@ -77,7 +79,7 @@ function localEntrega(p) {
   if (!cep || !p.street || !p.city || !(p.state_id && p.state_id[1])) {
     return { erro: 'Endereço de entrega incompleto para a CrediPay (precisa de rua, cidade, estado e CEP). Cliente: ' + (p.name || '') };
   }
-  return { address1: p.street, city: p.city, region: p.state_id[1],
+  return { address1: p.street, city: p.city, region: String(p.state_id[1]).replace(/\s*\(BR\)\s*$/i, ''),
     postalCode: cep, country: 'Brazil' };
 }
 
