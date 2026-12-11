@@ -534,4 +534,22 @@ router.get('/ping', apiKeyAuth, async function(req, res) {
   }
 });
 
+// ============================================================
+// GET /webhook-dashboard — URL + token do painel de Webhooks (Svix)
+// A CrediPay gera a sessão via GET /v2/webhooks/session; válida 7 dias.
+// Usada para registrar/gerenciar o endpoint que recebe os eventos.
+// ============================================================
+router.get('/webhook-dashboard', apiKeyAuth, async function(req, res) {
+  try {
+    var sessao = await credix.obterSessaoWebhooks();
+    if (!sessao || !sessao.url) {
+      return res.json({ success: false, message: 'CrediPay não retornou url de sessão', resposta: sessao });
+    }
+    return res.json({ success: true, url: sessao.url, token: sessao.token, validade: '7 dias' });
+  } catch (e) {
+    logger.error('[CREDIX] webhook-dashboard: ' + e.message);
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
+  }
+});
+
 module.exports = router;

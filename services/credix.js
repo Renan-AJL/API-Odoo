@@ -289,6 +289,16 @@ function mensagemOperacional(status) {
   return '';
 }
 
+// ----------------------------------------------------------
+// PAINEL DE WEBHOOKS (Svix): a organização AJL não tem a aba
+// Webhooks visível no portal do vendedor. A doc oficial define
+// GET /v2/webhooks/session -> { url, token } do painel Svix,
+// válidos por 7 dias, para registrar o endpoint dos webhooks.
+// ----------------------------------------------------------
+function obterSessaoWebhooks() {
+  return credixRequest('GET', '/v2/webhooks/session');
+}
+
 // Resumo em HTML para o chatter
 function resumoPedido(order, extra) {
   var fees = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
@@ -323,5 +333,6 @@ module.exports = {
   boletosHtml: boletosHtml,
   resumoPedido: resumoPedido,
   mensagemOperacional: mensagemOperacional,
+  obterSessaoWebhooks: obterSessaoWebhooks,
   baseUrl: baseUrl,
 };
