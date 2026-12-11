@@ -122,7 +122,14 @@ function credixRequest(method, path, data, timeoutMs) {
 // Consultas e comandos
 // ------------------------------------------------------------
 function buscarComprador(taxId) {
-  return credixRequest('GET', '/v2/buyers?taxId=' + soDigitos(taxId)).then(function(r) {
+  // Comprador não cadastrado NÃO é erro de fluxo: a CrediPay devolve 404
+  // BUYER_NOT_FOUND_ERROR — tratamos como "ainda não é comprador" (null)
+  // para que a rota /processar mostre a mensagem operacional correta.
+  return credixRequest('GET', '/v2/buyers?taxId=' + soDigitos(taxId)).catch(function(e) {
+    if (e.credixCode === 'BUYER_NOT_FOUND_ERROR') return null;
+    throw e;
+  }).then(function(r) {
+    if (r === null || r === undefined) return null;
     var lista = (r && r.data) || [];
     return lista.length ? lista[0] : null;
   });

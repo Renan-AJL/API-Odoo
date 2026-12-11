@@ -10,13 +10,19 @@ class OdooClient {
   constructor() {
     this.baseUrl = config.odoo.url ? config.odoo.url.replace(/\/$/, '') : null;
     this.db = config.odoo.db;
-    this.username = config.odoo.username;
-    this.apiKey = config.odoo.apiKey;
+    // FIX 11/12/2026: a config chama-se `user`/`password` — o cliente lia
+    // `username`/`apiKey` (undefined) e autenticava nulo (Odoo devolvia
+    // "int() argument must be ... not 'NoneType'"). Aliases mantidos por seguranca.
+    this.username = config.odoo.username || config.odoo.user || '';
+    this.apiKey = config.odoo.apiKey || config.odoo.password || '';
     this.uid = null;
   }
 
   async authenticate() {
     if (!this.baseUrl) throw new Error('URL do Odoo nao configurada (ODOO_URL)');
+    if (!this.db || !this.username || !this.apiKey) {
+      throw new Error('Credenciais Odoo incompletas no servico: confira ODOO_URL, ODOO_DB, ODOO_USERNAME e ODOO_API_KEY');
+    }
     try {
       var response = await axios.post(this.baseUrl + '/jsonrpc', {
         jsonrpc: '2.0',
@@ -29,6 +35,7 @@ class OdooClient {
         id: Date.now(),
       });
       if (response.data.error) throw new Error(response.data.error.data?.message || 'Autenticacao Odoo falhou');
+      if (!response.data.result) throw new Error('Credenciais Odoo rejeitadas (db/usuario/apiKey) — autenticacao devolveu false');
       this.uid = response.data.result;
       logger.info('Autenticado no Odoo (UID: ' + this.uid + ')');
       return this.uid;
@@ -42,6 +49,7 @@ class OdooClient {
     if (!this.baseUrl) throw new Error('URL do Odoo nao configurada');
     args = args || [];
     kwargs = kwargs || {};
+    if (!this.uid) await this.authenticate(); // FIX: auto-autentica (redeploy/cold start)
     try {
       var response = await axios.post(this.baseUrl + '/jsonrpc', {
         jsonrpc: '2.0',
@@ -49,7 +57,7 @@ class OdooClient {
         params: {
           service: 'object',
           method: 'execute_kw',
-          args: [this.db, this.uid || this.username, this.apiKey, model, method, args, kwargs],
+          args: [this.db, this.uid, this.apiKey, model, method, args, kwargs],
         },
         id: Date.now(),
       });

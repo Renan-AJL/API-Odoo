@@ -29,10 +29,13 @@ async function odooExec(model, method, args, kwargs) {
 }
 
 function lerFatura(odooId) {
-  return odooExec('account.move', 'read', [[odooId]], {
+  // search_read e seguro para registro inexistente (read direto em id que
+  // nao existe devolve [] no Odoo 19, mas evitamos qualquer edge case)
+  return odooExec('account.move', 'search_read', [[['id', '=', odooId]]], {
     fields: ['name', 'move_type', 'state', 'amount_total', 'amount_residual',
       'partner_id', 'invoice_line_ids', 'x_studio_forma_de_pagamento',
       'x_studio_nfe_status', 'x_studio_credix_order_id', 'x_studio_credix_cancelado'],
+    limit: 1,
   }).then(function(rows) {
     if (!rows || !rows.length) throw new Error('Fatura ' + odooId + ' não encontrada no Odoo');
     return rows[0];
