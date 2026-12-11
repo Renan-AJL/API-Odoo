@@ -4,13 +4,19 @@
  * Recebe os eventos do portal do vendedor (aba Webhooks — configurar a URL
  * https://api-odoo-rhzf.onrender.com/api/v1/credix/webhook e os eventos):
  *
- *   order.buyer.accepted    — cliente aceitou o pedido (televendas) → 'aceito'
+ *   order.buyer.accepted / order.accepted — cliente aceitou o pedido → 'aceito'
+ *                             (o catálogo Svix do portal expõe 'order.accepted';
+ *                              os dois nomes são aceitos e tratados igual)
  *   order.captured          — XML da NF-e aceito → BOLETOS GERADOS → 'capturado'
  *   order.partially_captured— captura parcial
  *   order.validation.failed — XML recusado → 'falha_validacao' (corrigir e recapturar)
  *   repayment.created       — novo boleto criado → atualiza tabela de boletos
  *   repayment.processing    — boleto em processamento bancário
  *   repayment.settled       — boleto compensado / reembolso concluído
+ *   repayment.cancelled     — boleto cancelado → atualiza tabela de boletos
+ *
+ *   credit-limit.* (increase.finished / underwrite.finished) chegam inscritos no
+ *   painel e são respondidos 200 sem tratamento (sem risco de retries).
  *
  * Assinatura Svix: headers svix-id / svix-timestamp / svix-signature;
  * HMAC-SHA256 do conteúdo "<id>.<ts>.<body-bruto>" com a chave CREDIX_WEBHOOK_SECRET
@@ -126,7 +132,7 @@ router.post('/', async function(req, res) {
       try { order = await credix.obterPedido(orderId); } catch (eO) { /* segue sem order */ }
     }
 
-    if (tipo === 'order.buyer.accepted') {
+    if (tipo === 'order.buyer.accepted' || tipo === 'order.accepted') {
       notas.novoStatus = order ? credix.mapStatus(order.displayStatus || order.status) : 'aceito';
       notas.sucesso.push('CLIENTE aceitou o pedido na CrediPay — NF-e será capturada automaticamente (ciclo de 30 min).');
     } else if (tipo === 'order.captured' || tipo === 'order.partially_captured') {
@@ -148,6 +154,10 @@ router.post('/', async function(req, res) {
       notas.sucesso.push('Boleto em processamento bancário na CrediPay.');
     } else if (tipo === 'repayment.settled') {
       notas.sucesso.push('Boleto COMPENSADO na CrediPay (repayment.settled).');
+    } else if (tipo === 'repayment.cancelled') {
+      notas.novoStatus = null; // só refresca a tabela de boletos
+      notas.sucesso.push('Boleto CANCELADO na CrediPay (repayment.cancelled).');
+      if (order) notas.html = credix.boletosHtml(order);
     } else {
       logger.info('[CREDIX-WH] evento sem tratamento: ' + tipo);
       return res.json({ success: true, ignorado: 'evento sem tratamento' });

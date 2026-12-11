@@ -443,3 +443,13 @@ Stage Summary:
 - Odoo SA 2352/2353/2354: contrato mantido (mesmas chaves de resposta + novas opcionais mensagem_operacional/credix_capture/taxa_efetiva)
 - Testes: test-credix-capture.js (multipart boundary/campos/confidencialidade, refund payload, mensagemOperacional 6 status, mapStatus, carga das rotas) e test-credix-webhook-svix.js (assinatura válida passa, inválida e timestamp velho → 401) — todos OK
 - Deploy: v1.2.60-credix-capture (server.js + health.js bumpeados juntos — regra dourada)
+
+## 12/12/2026 v1.2.62 — Webhook CrediPay ATIVO no painel Svix: alinhamento de eventos (order.accepted) + repayment.cancelled
+- Painel Svix do portal (aberto via GET /api/v1/credix/webhook-dashboard, sessão 7 dias) mostrou o endpoint y1Ayou já cadastrado apontando para https://api-odoo-rhzf.onrender.com/api/v1/credix/webhook, criado 11/12 17:05, SEM tentativas de entrega ainda e inscrito apenas em credit-limit.increase.finished / credit-limit.underwrite.finished / order.accepted
+- Divergência 1 (nomes): o catálogo do portal expõe 'order.accepted' e a rota só tratava 'order.buyer.accepted' — o aceite do cliente seria respondido 200 "evento sem tratamento" e o status 'aceito' nunca apareceria na fatura; corrigido: os DOIS nomes são aceitos e tratados igual (routes/credix-webhook.js)
+- Divergência 2 (cobertura): o painel NÃO estava inscrito nos eventos que geram/atualizam boletos (order.captured, order.partially_captured, order.validation.failed, repayment.*) — passo manual no portal (Editar endpoint → Subscribed events) documentado para o cliente; credit-limit.* ficam inscritos e são respondidos 200 sem tratamento (sem rajada de retries)
+- repayment.cancelled ganhou tratamento próprio (antes caía no else "evento sem tratamento"): posta no chatter 'Boleto CANCELADO' e refresca a tabela de boletos (boletosHtml) quando há order
+- Pendência de configuração (cliente, Render): CREDIX_WEBHOOK_SECRET = valor whsec_ do painel (Signing Secret) — enquanto não estiver setado, o endpoint aceita eventos SEM verificação de assinatura (log warn). render.yaml já declara a env var (sync:false) desde a v1.2.60
+- Atenção ambiente: chave atual do middleware é STAGING (api.pre.credix.finance) e o painel acessado aparenta ser produção — webhooks Svix são por ambiente; eventos de pedidos criados pela chave staging só aparecem no webhook cadastrado no ambiente staging do portal (se existir seletor de ambiente, repetir o cadastro lá); quando a chave de produção for liberada, este endpoint do painel de produção passa a receber os eventos reais
+- Testes: test-credix-webhook-svix.js OK (assinatura válida aceita, inválida/velha → 401); node --check OK
+- Deploy: v1.2.62-credix-webhook-events (server.js + health.js bumpeados juntos — regra dourada)
