@@ -16,7 +16,7 @@ const { criarLinkPagamento } = require('../services/itau-link-pagamento');
 const { criarCobrancaPix, consultarCobrancaPix, cancelarCobrancaPix } = require('../services/itau-pix');
 const { buildDevedorFromDoc } = require('../utils/pix-devedor');
 const { buscarExtratoNormalizado } = require('../services/itau-extrato');
-const { criarExtrato } = require('../services/odoo-bank-statement');
+const { criarExtrato, findBankJournal, findExistingStatement } = require('../services/odoo-bank-statement');
 const config = require('../config');
 const { getOdooClient } = require('../services/odoo-api');
 const bwipjs = require('bwip-js');
@@ -1928,6 +1928,15 @@ router.get('/extrato/cron', async function(req, res) {
     if (!transacoes.length) {
       console.log('[EXTRATO-CRON] Nenhuma transacao em ' + di);
       return res.json({ success: true, message: 'Extrato vazio', transacoes: 0 });
+    }
+
+    // === AJL 14/12/2026 (v1.2.66): dedup — se o extrato do dia JA foi importado
+    // (import manual ou execucao anterior do cron), NAO cria statement duplicado ===
+    var journalCron = await findBankJournal();
+    var existingCronStmt = await findExistingStatement(journalCron.id, di);
+    if (existingCronStmt && existingCronStmt.length) {
+      console.log('[EXTRATO-CRON] Extrato de ' + di + ' ja existe (id=' + existingCronStmt[0] + ') — pulando criacao');
+      return res.json({ success: true, message: 'Extrato de ' + di + ' ja importado (statement ' + existingCronStmt[0] + ')', transacoes: 0, statement_id: existingCronStmt[0], ja_importado: true });
     }
 
     var resultado = await criarExtrato(df, transacoes);
