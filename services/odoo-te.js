@@ -400,7 +400,7 @@ async function findSaleOrderByInvoice(invoiceId) {
 
   // Estrategia 1: sale.order.invoice_ids
   try {
-    var saleIds = await executeKw('sale.order', 'search', [['invoice_ids', 'in', [invoiceId]]]);
+    var saleIds = await executeKw('sale.order', 'search', [[['invoice_ids', 'in', [invoiceId]]]]);
     if (saleIds && saleIds.length) {
       var orders = await executeKw('sale.order', 'read', [saleIds, ['id', 'name']]);
       if (orders && orders[0]) { console.log('[ODOO-TE] Estrategia 1 (invoice_ids) encontrou: ' + orders[0].name); return orders[0]; }
@@ -540,7 +540,7 @@ async function getPartner(partnerId) {
 // ============================================================
 async function getSaleOrderLines(saleOrderId) {
   try {
-    var ids = await executeKw('sale.order.line', 'search', [['order_id', '=', saleOrderId]]);
+    var ids = await executeKw('sale.order.line', 'search', [[['order_id', '=', saleOrderId]]]);
     if (!ids || !ids.length) return [];
     return await executeKw('sale.order.line', 'read', [ids, ORDER_LINE_FIELDS]);
   } catch (err) {
@@ -633,7 +633,7 @@ async function getUnsyncedInvoices() {
 // ============================================================
 async function findPickingByTeId(teOrderId) {
   try {
-    var ids = await executeKw('stock.picking', 'search', [['x_studio_te_order_id', '=', String(teOrderId)]]);
+    var ids = await executeKw('stock.picking', 'search', [[['x_studio_te_order_id', '=', String(teOrderId)]]]);
     if (!ids || !ids.length) return null;
     var pickings = await safeReadCustom('stock.picking', ids, PICKING_FIELDS, PICKING_CUSTOM_FIELDS);
     return pickings ? pickings[0] : null;
@@ -644,7 +644,7 @@ async function findPickingByTeId(teOrderId) {
 }
 async function findSaleOrderByTeId(teOrderId) {
   try {
-    var ids = await executeKw('sale.order', 'search', [['x_studio_te_order_id', '=', String(teOrderId)]]);
+    var ids = await executeKw('sale.order', 'search', [[['x_studio_te_order_id', '=', String(teOrderId)]]]);
     if (!ids || !ids.length) return null;
     var orders = await safeReadCustom('sale.order', ids, SALE_ORDER_FIELDS, SALE_ORDER_CUSTOM_FIELDS);
     return orders ? orders[0] : null;
@@ -656,9 +656,9 @@ async function findSaleOrderByTeId(teOrderId) {
 async function findPickingByOrderNumber(orderNumber) {
   if (!orderNumber) return null;
   try {
-    var ids = await executeKw('stock.picking', 'search', [['origin', '=', String(orderNumber)], ['picking_type_code', '=', 'outgoing']], { limit: 1 });
+    var ids = await executeKw('stock.picking', 'search', [[['origin', '=', String(orderNumber)], ['picking_type_code', '=', 'outgoing']]], { limit: 1 });
     if (ids && ids.length) { var p = await safeReadCustom('stock.picking', ids, PICKING_FIELDS, PICKING_CUSTOM_FIELDS); return p ? p[0] : null; }
-    ids = await executeKw('stock.picking', 'search', [['name', '=', String(orderNumber)]], { limit: 1 });
+    ids = await executeKw('stock.picking', 'search', [[['name', '=', String(orderNumber)]]], { limit: 1 });
     if (ids && ids.length) { var p = await safeReadCustom('stock.picking', ids, PICKING_FIELDS, PICKING_CUSTOM_FIELDS); return p ? p[0] : null; }
     return null;
   } catch (err) { logger.warn('[ODOO-TE] findPickingByOrderNumber erro: ' + err.message); return null; }
@@ -666,7 +666,7 @@ async function findPickingByOrderNumber(orderNumber) {
 async function findSaleOrderByOrderNumber(orderNumber) {
   if (!orderNumber) return null;
   try {
-    var ids = await executeKw('sale.order', 'search', [['name', '=', String(orderNumber)]], { limit: 1 });
+    var ids = await executeKw('sale.order', 'search', [[['name', '=', String(orderNumber)]]], { limit: 1 });
     if (!ids || !ids.length) return null;
     var orders = await safeReadCustom('sale.order', ids, SALE_ORDER_FIELDS, SALE_ORDER_CUSTOM_FIELDS);
     return orders ? orders[0] : null;

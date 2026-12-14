@@ -59,24 +59,27 @@ async function odooExec(model, method, args, kwargs) {
 }
 
 // Localiza a fatura: order id (x_studio_credix_order_id) ou externalId (nome da fatura)
+// CONVENCAO Odoo 19 (odoo-api.js): odooExec(modelo, metodo, ARGS, KWARGS) — para
+// search/search_read, ARGS = [DOMINIO] (o dominio vai EMBRULHADO: [[folha,...]]).
+// Dominio "achatado" (folhas soltas em args) faz o Odoo responder
+// "Domain() invalid item in domain" ou "got multiple values for argument 'fields'"
+// (v1.2.63 — bug dormiu desde a v1.2.60 porque o webhook nunca tinha recebido evento).
 async function acharFatura(orderId, externalId, metadataInvoiceId) {
   if (orderId) {
     var porId = await odooExec('account.move', 'search_read',
-      [['x_studio_credix_order_id', '=', String(orderId)]],
+      [[['x_studio_credix_order_id', '=', String(orderId)]]],
       { fields: ['id', 'name', 'x_studio_credix_status'], limit: 1 });
     if (porId && porId.length) return porId[0];
   }
-  var nomeRef = null;
-  if (metadataInvoiceId && parseInt(metadataInvoiceId, 10)) nomeRef = null; // é id numérico — tratar abaixo
   if (metadataInvoiceId && parseInt(metadataInvoiceId, 10)) {
     var porNum = await odooExec('account.move', 'search_read',
-      [['id', '=', parseInt(metadataInvoiceId, 10)]],
+      [[['id', '=', parseInt(metadataInvoiceId, 10)]]],
       { fields: ['id', 'name', 'x_studio_credix_status'], limit: 1 });
     if (porNum && porNum.length) return porNum[0];
   }
   if (externalId) {
     var porNome = await odooExec('account.move', 'search_read',
-      [['name', '=', String(externalId)], ['move_type', '=', 'out_invoice']],
+      [[['name', '=', String(externalId)], ['move_type', '=', 'out_invoice']]],
       { fields: ['id', 'name', 'x_studio_credix_status'], limit: 1 });
     if (porNome && porNome.length) return porNome[0];
   }
@@ -170,11 +173,12 @@ router.post('/', async function(req, res) {
       await odooExec('account.move', 'write', [[move.id], vals]);
     }
     if (notas.sucesso.length) {
-      await odooExec('account.move', 'message_post', [[move.id], {
+      // Odoo 19: message_post é KEYWORD-ONLY — args = [[ids]], corpo vai em kwargs
+      await odooExec('account.move', 'message_post', [[move.id]], {
         body: '<b>WEBHOOK CREDIPAY</b> (' + tipo + ')<br/>' + notas.sucesso.join('<br/>')
           + (notas.html ? '<br/>' + notas.html : ''),
         message_type: 'comment', subtype_xmlid: 'mail.mt_note',
-      }]);
+      });
     }
     return res.json({ success: true });
   } catch (e) {

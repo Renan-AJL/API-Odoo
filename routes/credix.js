@@ -167,7 +167,7 @@ async function obterXmlNfeFatura(odooId, chave) {
   var atts = [];
   try {
     atts = await odooExec('ir.attachment', 'search_read',
-      [['res_model', '=', 'account.move'], ['res_id', '=', odooId], ['mimetype', '=', 'application/xml']],
+      [[['res_model', '=', 'account.move'], ['res_id', '=', odooId], ['mimetype', '=', 'application/xml']]],
       { fields: ['id', 'name'], order: 'create_date desc', limit: 10 });
   } catch (eAtt) {
     logger.error('[CREDIX] busca de anexos XML falhou fatura ' + odooId + ': ' + eAtt.message);
