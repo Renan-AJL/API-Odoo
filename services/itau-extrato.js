@@ -32,8 +32,20 @@ if (!EXTRATO_BASE_URL) {
   EXTRATO_BASE_URL = process.env.ITAU_EXTRATO_URL || EXTRATO_URLS[0];
 }
 
-// Token cache para extrato (reusa o SISPAG token)
+// Token cache para extrato (credenciais EXCLUSIVAS do extrato)
 var _extratoTokenCache = { accessToken: null, expiresAt: 0 };
+
+// v1.2.64 — certificado mTLS EXCLUSIVO do extrato (ITAU_EXTRATO_CERT_*).
+// NAO usa o ITAU_CERT_* global: o boleto autentica SEM certificado e um
+// certificado global (emitido para o client_id do extrato) invalidaria o
+// OAuth do client_id do boleto no sts.itau.com.br. Fallback no global so
+// se ninguem configurou o exclusivo (retrocompatibilidade).
+function extratoMtls() {
+  var cert = process.env.ITAU_EXTRATO_CERT_CRT || config.mtls.cert || '';
+  var key = process.env.ITAU_EXTRATO_CERT_KEY || config.mtls.key || '';
+  if (cert && key) return { cert: cert, key: key, hasMtls: true };
+  return { cert: null, key: null, hasMtls: false };
+}
 
 async function getExtratoToken() {
   var now = Date.now();
@@ -59,7 +71,7 @@ async function getExtratoToken() {
     throw new Error('Credenciais Itau nao configuradas para extrato bancario');
   }
 
-  var mtls = config.createMtlsConfig();
+  var mtls = extratoMtls();
   var httpsAgent = mtls.hasMtls ? new https.Agent({ cert: mtls.cert, key: mtls.key }) : undefined;
 
   var params = new URLSearchParams();
@@ -91,7 +103,8 @@ async function getExtratoToken() {
  */
 async function buscarExtrato(opts) {
   var accessToken = await getExtratoToken();
-  var mtls = config.createMtlsConfig();
+  var clientId = process.env.ITAU_EXTRATO_CLIENT_ID || config.sispag.clientId || config.itau.clientId;
+  var mtls = extratoMtls();
   var httpsAgent = mtls.hasMtls ? new https.Agent({ cert: mtls.cert, key: mtls.key }) : undefined;
 
   var conta = (process.env.ITAU_EXTRATO_CONTA || config.banco.conta).replace(/-/g, '');
@@ -113,7 +126,7 @@ async function buscarExtrato(opts) {
   var headers = {
     'Authorization': 'Bearer ' + accessToken,
     'Accept': 'application/json',
-    'x-itau-apikey': config.sispag.credencial || config.itau.clientId,
+    'x-itau-apikey': clientId,
     'x-itau-flowID': '1',
     'x-itau-correlationID': String(Date.now()),
   };
@@ -154,6 +167,9 @@ async function buscarExtrato(opts) {
     var errMsg = lastError ? lastError.message : 'Unknown error';
     if (errStatus === 404) {
       console.warn('[EXTRATO] Endpoint extrato nao encontrado (404). A API de extrato pode nao estar habilitada para esta conta. Verifique com o Itau se o scope "extrato" esta liberado no seu Client ID.');
+    }
+    if (errStatus === 403) {
+      console.warn('[EXTRATO] 403 Forbidden no gateway Itau: token aceito mas recurso/app nao autorizado neste path. Confirmar com o Itau: (1) path/base URL oficial do produto Account Statement deste client_id, (2) se a agencia/conta esta VINCULADA ao client_id no API Manager.');
     }
     throw new Error('Extrato Itau falhou em todas as URLs: HTTP ' + errStatus + ' - ' + errMsg);
   }

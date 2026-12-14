@@ -38,6 +38,19 @@ services:
         sync: false
       - key: ITAU_SISPAG_CLIENT_SECRET
         sync: false
+      # --- EXTRATO (credenciais + cert mTLS EXCLUSIVOS do extrato) ---
+      # Client ID novo do produto Account Statement (gerente Itaú 14/12/2026).
+      # O cert foi emitido via POST /seguranca/v1/certificado/solicitacao
+      # (válido até 14/12/2027). NÃO usar ITAU_CERT_* global: o boleto
+      # autentica sem certificado e o global derrubaria o OAuth dele.
+      - key: ITAU_EXTRATO_CLIENT_ID
+        sync: false
+      - key: ITAU_EXTRATO_CLIENT_SECRET
+        sync: false
+      - key: ITAU_EXTRATO_CERT_CRT
+        sync: false
+      - key: ITAU_EXTRATO_CERT_KEY
+        sync: false
       - key: AMBIENTE
         value: producao
       - key: MOCK_MODE
