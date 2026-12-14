@@ -90,6 +90,85 @@ function extrairOrderId(data) {
   return (data && (data.orderId || data.order_id || data.id)) || null;
 }
 
+// ============================================================
+// v1.2.65 — Eventos de LIMITE DE CRÉDITO (Consulta Credix no Contato)
+// credit-limit.underwrite.finished / credit-limit.increase.finished:
+// o payload tem buyerTaxId (CNPJ do cliente) e NÃO tem orderId — o
+// destino é o res.partner, localizado pelo CNPJ (vat, com/sem máscara).
+// Grava status/limites nos campos x_credix_* e posta o resultado no chatter.
+// ============================================================
+function mascararCnpj(d) {
+  return d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+}
+
+async function acharParceiroPorCnpj(digits) {
+  var variantes = [digits, mascararCnpj(digits)];
+  var parceiros = await odooExec('res.partner', 'search_read',
+    [[['vat', 'in', variantes]]],
+    { fields: ['id', 'name', 'vat'], limit: 1 });
+  return (parceiros && parceiros.length) ? parceiros[0] : null;
+}
+
+async function tratarEventoLimite(tipo, data, res) {
+  var digits = credix.soDigitos((data && data.buyerTaxId) || '');
+  if (digits.length !== 14) {
+    logger.warn('[CREDIX-WH] ' + tipo + ' sem buyerTaxId válido — ignorado');
+    return res.json({ success: true, ignorado: 'credit-limit sem buyerTaxId' });
+  }
+  try {
+    var parceiro = await acharParceiroPorCnpj(digits);
+    if (!parceiro) {
+      logger.warn('[CREDIX-WH] ' + tipo + ' — parceiro não encontrado para CNPJ ' + digits);
+      return res.json({ success: true, ignorado: 'parceiro não encontrado' });
+    }
+    var status = String((data && data.status) || '');
+    var motivo = (data && data.reason) || null;
+    var requestId = String((data && (data.id || data.requestId)) || '');
+    var aumento = tipo.indexOf('.increase.') !== -1;
+    var vals = { x_credix_analysis_date: new Date().toISOString().replace('T', ' ').slice(0, 19) };
+    var corpo = '';
+    if (status === 'Finished') {
+      var buyer = await credix.buscarComprador(digits);
+      var resumo = credix.resumoComprador(buyer);
+      vals.x_credix_credit_status = 'aprovado';
+      if (resumo) {
+        vals.x_credix_approved_limit = resumo.limite_aprovado;
+        vals.x_credix_available_limit = resumo.limite_disponivel;
+        vals.x_limite_disponivel_consulta = resumo.limite_disponivel;
+        vals.x_credix_eligible = resumo.elegivel && resumo.onboarded;
+        vals.x_credix_buyer_id = resumo.buyer_id;
+      }
+      corpo = '<b>WEBHOOK CREDIPAY (' + tipo + ')</b><br/>'
+        + (aumento ? 'AUMENTO DE LIMITE CONCLUÍDO — ' : 'ANÁLISE DE CRÉDITO CONCLUÍDA — cliente APROVADO.<br/>')
+        + 'Limite aprovado: <b>' + (resumo ? resumo.limite_aprovado.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+        + ' · Disponível: <b>' + (resumo ? resumo.limite_disponivel.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+        + ' · Prazo máx.: ' + ((resumo && resumo.prazo_dias) || 0) + ' dias';
+    } else if (status === 'Rejected') {
+      vals.x_credix_credit_status = 'recusado';
+      corpo = '<b>WEBHOOK CREDIPAY (' + tipo + ')</b><br/>ANÁLISE ' + (aumento ? 'DE AUMENTO ' : '') + 'RECUSADA pela CrediPay. Motivo: ' + (motivo || '—')
+        + '<br/>A CrediPay NÃO permite nova tentativa automática para CNPJs recusados.';
+    } else if (status === 'Failed') {
+      vals.x_credix_credit_status = 'falha';
+      corpo = '<b>WEBHOOK CREDIPAY (' + tipo + ')</b><br/>FALHA no processamento da ' + (aumento ? 'solicitação de aumento' : 'análise')
+        + '. Motivo: ' + (motivo || '—')
+        + ((data && (data.retryAfter || data.retry_after)) ? '<br/>Nova tentativa sugerida após: ' + (data.retryAfter || data.retry_after) : '<br/>Nova tentativa sugerida após 24h.');
+    } else {
+      return res.json({ success: true, ignorado: 'status ' + status + ' sem tratamento' });
+    }
+    if (requestId) vals.x_credix_request_id = requestId;
+    await odooExec('res.partner', 'write', [[parceiro.id], vals]);
+    // Odoo 19: message_post é KEYWORD-ONLY — args = [[ids]], corpo vai em kwargs
+    await odooExec('res.partner', 'message_post', [[parceiro.id]], {
+      body: corpo, message_type: 'comment', subtype_xmlid: 'mail.mt_note',
+    });
+    logger.info('[CREDIX-WH] ' + tipo + ' CNPJ ' + digits + ' -> parceiro ' + parceiro.id + ' (' + status + ')');
+    return res.json({ success: true });
+  } catch (e) {
+    logger.error('[CREDIX-WH] falhou tratar ' + tipo + ': ' + e.message);
+    return res.status(500).json({ success: false, message: e.message });
+  }
+}
+
 router.post('/', async function(req, res) {
   var secret = process.env.CREDIX_WEBHOOK_SECRET || '';
   if (secret) {
@@ -115,6 +194,11 @@ router.post('/', async function(req, res) {
   var externalId = (data && (data.externalId || (data.metadata && data.metadata.externalId))) || null;
   var invoiceMetaId = (data && (data.odoo_invoice_id || (data.metadata && data.metadata.odoo_invoice_id))) || null;
   logger.info('[CREDIX-WH] ' + tipo + ' order=' + (orderId || '?') + ' externalId=' + (externalId || '?'));
+
+  // v1.2.65: eventos de limite de crédito não têm orderId — destino é o CONTATO
+  if (tipo.indexOf('credit-limit.') === 0) {
+    return tratarEventoLimite(tipo, data, res);
+  }
 
   if (!tipo || (!orderId && !externalId && !invoiceMetaId)) {
     // evento sem dados suficientes — 200 para não gerar rajada de retries

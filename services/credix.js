@@ -208,6 +208,44 @@ function buscarPedidos(query) {
 }
 
 // ------------------------------------------------------------
+// Análise de crédito (v1.2.65 — Consulta Credix no Contato)
+// Doc: "0. Criação de compradores" — POST /v2/credit-limit/request
+// dispara a análise (assíncrona: ~2 min na metade dos casos; 2% passam
+// de 30 min) e GET /v2/credit-limit/request/:id consulta o andamento.
+// Status da análise: Created | Pending | Finished | Failed | Rejected
+// Política de retry da CrediPay: Failed → retry em 24h; Rejected → nunca.
+// ------------------------------------------------------------
+function solicitarAnaliseCredito(buyerTaxId, sellerTaxId) {
+  return credixRequest('POST', '/v2/credit-limit/request', {
+    buyerTaxId: soDigitos(buyerTaxId),
+    sellerTaxId: soDigitos(sellerTaxId || (config.credix && config.credix.sellerTaxId) || '22603750000190'),
+  }, 60000);
+}
+
+function consultarAnaliseCredito(requestId) {
+  return credixRequest('GET', '/v2/credit-limit/request/' + encodeURIComponent(requestId));
+}
+
+// Resumo padronizado do comprador (GET /v2/buyers) para o Odoo:
+// campos confirmados na doc oficial (docs_api-usage-authentication.md):
+//   id, taxId, availableCreditLimitAmountCents, creditLimitAmountCents,
+//   eligible, maxPaymentTermDays, name, onboarded (+ frozen observado em prod)
+function resumoComprador(buyer) {
+  if (!buyer) return null;
+  return {
+    buyer_id: String(buyer.id || ''),
+    tax_id: soDigitos(buyer.taxId || ''),
+    nome: String(buyer.name || ''),
+    limite_aprovado: Math.round((buyer.creditLimitAmountCents || 0)) / 100,
+    limite_disponivel: Math.round((buyer.availableCreditLimitAmountCents || 0)) / 100,
+    prazo_dias: parseInt(buyer.maxPaymentTermDays || 0, 10) || 0,
+    elegivel: !!buyer.eligible,
+    onboarded: !!buyer.onboarded,
+    frozen: !!buyer.frozen,
+  };
+}
+
+// ------------------------------------------------------------
 // Parcelas: distribui o valor da fatura conforme a forma
 // ------------------------------------------------------------
 function montarInstallments(forma, valorBaseCents) {
@@ -323,6 +361,9 @@ module.exports = {
   centavos: centavos,
   soDigitos: soDigitos,
   buscarComprador: buscarComprador,
+  solicitarAnaliseCredito: solicitarAnaliseCredito,
+  consultarAnaliseCredito: consultarAnaliseCredito,
+  resumoComprador: resumoComprador,
   criarPedido: criarPedido,
   obterPedido: obterPedido,
   capturarPedido: capturarPedido,

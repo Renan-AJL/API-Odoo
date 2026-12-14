@@ -5,6 +5,7 @@
  * e pelo cron "AJL · Confirmar Baixa CrediPay" (30 min).
  *
  *   POST /api/v1/credix/processar       {odoo_id, forma}   — cria pedido + captura NF
+ *   POST /api/v1/credix/consulta-limite {tax_id, refresh, request_id} — Consulta Credix do CONTATO (v1.2.65)
  *   POST /api/v1/credix/capturar        {odoo_id}          — envia/recaptura o XML da NF
  *   POST /api/v1/credix/cancelar        {odoo_id}          — cancel ANTES da NF, refund APÓS
  *   GET  /api/v1/credix/status/:odooId                     — status + auto-capture (cron)
@@ -548,6 +549,160 @@ router.get('/webhook-dashboard', apiKeyAuth, async function(req, res) {
     return res.json({ success: true, url: sessao.url, token: sessao.token, validade: '7 dias' });
   } catch (e) {
     logger.error('[CREDIX] webhook-dashboard: ' + e.message);
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
+  }
+});
+
+// ============================================================
+// POST /consulta-limite — CONSULTA CREDIX DO CONTATO (v1.2.65)
+// Chamado pela SA "AJL · Consulta Credix" (res.partner) e pelo botão
+// "Atualizar Credix" (refresh). Fluxo da doc oficial "Criação de compradores":
+//   1. GET /v2/buyers?taxId= — comprador já cadastrado? devolve limites
+//   2. 404 (BUYER_NOT_FOUND_ERROR) → POST /v2/credit-limit/request
+//   3. Poll GET /v2/credit-limit/request/:id — análise ASSÍNCRONA (mediana
+//      2 min): o que não terminar aqui chega pelo webhook
+//      credit-limit.underwrite.finished (tratado no credix-webhook.js)
+// Body: { tax_id, refresh (bool), request_id (análise pendente a consultar) }
+// ============================================================
+function esperar(ms) {
+  return new Promise(function(ok) { setTimeout(ok, ms); });
+}
+
+// Faz polling do status da análise até sair de Created/Pending ou esgotar maxMs
+async function aguardarAnalise(requestId, maxMs) {
+  var inicio = Date.now();
+  var ultima = null;
+  while (Date.now() - inicio < maxMs) {
+    await esperar(8000);
+    ultima = await credix.consultarAnaliseCredito(requestId);
+    var st = String((ultima && ultima.status) || '');
+    if (st !== 'Created' && st !== 'Pending') return ultima;
+  }
+  return ultima;
+}
+
+function msgResultado(resultado, resumo, extra) {
+  if (resultado === 'cadastrado') {
+    return 'Cliente JÁ CADASTRADO na CrediPay (comprador).<br/>'
+      + 'Limite aprovado: <b>' + (resumo ? resumo.limite_aprovado.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+      + ' · Disponível: <b>' + (resumo ? resumo.limite_disponivel.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+      + ' · Prazo máx.: ' + ((resumo && resumo.prazo_dias) || 0) + ' dias';
+  }
+  if (resultado === 'aprovado') {
+    return 'ANÁLISE CONCLUÍDA — cliente APROVADO na CrediPay.<br/>'
+      + 'Limite aprovado: <b>' + (resumo ? resumo.limite_aprovado.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+      + ' · Disponível: <b>' + (resumo ? resumo.limite_disponivel.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '—') + '</b>'
+      + ' · Prazo máx.: ' + ((resumo && resumo.prazo_dias) || 0) + ' dias';
+  }
+  if (resultado === 'em_analise') {
+    return 'ANÁLISE EM ANDAMENTO na CrediPay (ID ' + ((extra && extra.request_id) || '—') + ').<br/>'
+      + 'Mediana de ~2 min. O resultado chega AUTOMATICAMENTE neste contato quando a CrediPay responder; '
+      + 'se preferir, clique Atualizar Credix em alguns minutos.';
+  }
+  if (resultado === 'recusado') {
+    return 'ANÁLISE RECUSADA pela CrediPay.<br/>Motivo: ' + ((extra && extra.motivo) || '—')
+      + '<br/>A CrediPay NÃO permite nova tentativa automática para CNPJs recusados.';
+  }
+  if (resultado === 'falha') {
+    return 'FALHA no processamento da análise pela CrediPay.<br/>Motivo: ' + ((extra && extra.motivo) || '—')
+      + (extra && extra.retry_after ? '<br/>Nova tentativa sugerida após: ' + extra.retry_after : '<br/>Nova tentativa sugerida após 24h.');
+  }
+  return (extra && extra.mensagem) || 'Cliente não encontrado na CrediPay.';
+}
+
+router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
+  var body = req.body || {};
+  var taxId = credix.soDigitos(body.tax_id);
+  var refresh = !!body.refresh;
+  var requestId = String(body.request_id || '').trim();
+  if (taxId.length !== 14) {
+    return res.json({ success: false, message: 'CNPJ do cliente inválido ou ausente — a CrediPay analisa crédito pelo CNPJ completo (14 dígitos).' });
+  }
+  var fmt = taxId.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+  try {
+    var saida = { success: true, tax_id: taxId, cnpj_fmt: fmt };
+    var buyer = await credix.buscarComprador(taxId);
+    var resultado;
+    var motivo = null;
+    var retryAfter = null;
+    var statusCredipay = null;
+
+    if (buyer) {
+      // comprador já existe: limites frescos, sem análise
+      resultado = buyer.frozen ? 'bloqueado' : 'cadastrado';
+      statusCredipay = 'buyer cadastrado';
+    } else if (refresh) {
+      // Atualizar: não cria análise nova — consulta a pendente, se houver
+      if (!requestId) {
+        resultado = 'nao_cadastrado';
+      } else {
+        saida.request_id = requestId;
+        var anal = await aguardarAnalise(requestId, 45000);
+        statusCredipay = String((anal && anal.status) || '—');
+        if (statusCredipay === 'Finished') {
+          buyer = await credix.buscarComprador(taxId);
+          resultado = buyer ? 'aprovado' : 'falha';
+          if (!buyer) motivo = 'Análise concluída mas o comprador ainda não retorna na consulta (aguarde alguns minutos).';
+        } else if (statusCredipay === 'Rejected') {
+          resultado = 'recusado';
+          motivo = (anal && anal.reason) || '—';
+        } else if (statusCredipay === 'Failed') {
+          resultado = 'falha';
+          motivo = (anal && anal.reason) || '—';
+          retryAfter = (anal && (anal.retry_after || anal.retryAfter)) || null;
+        } else {
+          resultado = 'em_analise';
+        }
+      }
+    } else {
+      // Consulta (1ª vez): dispara a análise e aguarda o máximo dentro do timeout do Odoo
+      var req1 = await credix.solicitarAnaliseCredito(taxId);
+      requestId = String((req1 && req1.id) || '');
+      saida.request_id = requestId;
+      statusCredipay = String((req1 && req1.status) || 'Pending');
+      var anal2 = statusCredipay === 'Finished' ? req1 : await aguardarAnalise(requestId, 75000);
+      statusCredipay = String((anal2 && anal2.status) || 'Pending');
+      if (statusCredipay === 'Finished') {
+        buyer = await credix.buscarComprador(taxId);
+        resultado = buyer ? 'aprovado' : 'falha';
+        if (!buyer) motivo = 'Análise concluída mas o comprador ainda não retorna na consulta (aguarde alguns minutos).';
+      } else if (statusCredipay === 'Rejected') {
+        resultado = 'recusado';
+        motivo = (anal2 && anal2.reason) || '—';
+      } else if (statusCredipay === 'Failed') {
+        resultado = 'falha';
+        motivo = (anal2 && anal2.reason) || '—';
+        retryAfter = (anal2 && (anal2.retry_after || anal2.retryAfter)) || null;
+      } else {
+        resultado = 'em_analise';
+      }
+    }
+
+    var resumo = credix.resumoComprador(buyer);
+    saida.resultado = resultado;
+    saida.status_credipay = statusCredipay;
+    saida.motivo = motivo;
+    saida.retry_after = retryAfter;
+    saida.comprador = resumo;
+    if (resumo) {
+      saida.limite_aprovado = resumo.limite_aprovado;
+      saida.limite_disponivel = resumo.limite_disponivel;
+      saida.prazo_dias = resumo.prazo_dias;
+      saida.elegivel = resumo.elegivel;
+      saida.onboarded = resumo.onboarded;
+      saida.frozen = resumo.frozen;
+      saida.buyer_id = resumo.buyer_id;
+      saida.nome = resumo.nome;
+    }
+    if (resultado === 'bloqueado') {
+      saida.mensagem = 'Cliente CADASTRADO na CrediPay, porém com cadastro BLOQUEADO (frozen) — resolva com o gerente da conta antes de emitir boletos.';
+    } else {
+      saida.mensagem = msgResultado(resultado, resumo, { request_id: requestId, motivo: motivo, retry_after: retryAfter });
+    }
+    logger.info('[CREDIX] consulta-limite ' + fmt + ' -> ' + resultado + (requestId ? ' (req ' + requestId + ')' : ''));
+    return res.json(saida);
+  } catch (e) {
+    logger.error('[CREDIX] consulta-limite ' + fmt + ': ' + e.message);
     return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
   }
 });
