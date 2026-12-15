@@ -1,14 +1,22 @@
 /**
  * services/itau-extrato.js - Extrato Bancario Itau
  * ==============================================
- * Busca extrato da conta corrente via API Itau Corporativa
- * e cria account.bank.statement no Odoo
+ * Busca extrato da conta corrente via API Itau e cria account.bank.statement no Odoo
  *
- * Endpoint: GET /corporativo/v2/conta_corrente/extrato
- * Auth: OAuth2 client_credentials (mesmo fluxo do SISPAG)
+ * Auth: OAuth2 client_credentials + mTLS (credenciais EXCLUSIVAS do extrato)
+ *
+ * v1.2.67 (15/12/2026) — documentação oficial do portal incorporada:
+ *   - API Account Statement v1.36.0: GET /statements/{statementId}, GET /balances,
+ *     GET /accounts-receivable (+ sub-recursos de statements) — prefixo/base oficial
+ *     ainda pendente (OpenAPI do portal); ITAU_EXTRATO_PATH fixa o path sem redeploy
+ *   - Migração de hosts: secure.api.itau -> secure.gateway.api.itau e
+ *     api.itau.com.br -> api.gateway.itau.com.br (novos hosts PRIMEIRO)
+ *   - Nova cadeia de certificados: ITAU_EXTRATO_CA_PEM / ITAU_CA_PEM no trust do agente
+ *   - GET /api/v1/itau/extrato/validar-cadeia reproduz o "Como testar" do portal
  *
  * Config necessaria (env vars):
- *   ITAU_EXTRATO_URL - URL base da API de extrato (default: https://api.itau.com.br)
+ *   ITAU_EXTRATO_URL - URL base FIXA (se setada, usa só ela)
+ *   ITAU_EXTRATO_PATH - path do produto (se setado, usa só ele)
  *   ITAU_EXTRATO_CONTA - Numero da conta (default: usa ITAU_CONTA)
  *   ITAU_EXTRATO_AGENCIA - Agencia (default: usa ITAU_AGENCIA)
  *   ODOO_BANK_JOURNAL_ID - ID do diario bancario no Odoo
@@ -20,16 +28,35 @@ const config = require('../config');
 
 var EXTRATO_BASE_URL = process.env.ITAU_EXTRATO_URL || '';
 
-// Itaú Corporate API URLs (fallback chain)
+// v1.2.67 (15/12/2026) — migracao de hosts conforme portal Itaú for Developers
+// ("Atualização de segurança e vencimento de certificados"): secure.api.itau e
+// api.itau.com.br migram para secure.gateway.api.itau e api.gateway.itau.com.br.
+// NOVOS HOSTS PRIMEIRO; antigos mantidos na transicao (recomendacao do proprio
+// portal). Sondagem 15/12: os 4 hosts respondem {"message":"Forbidden"} SEM
+// credenciais (resposta generica do gateway) e TLS com cadeia publica (verify=0).
 var EXTRATO_URLS = [
-  'https://secure.api.itau',            // Secure API (same as PIX/boleto) - primary
-  'https://api.itau.com.br',            // Corporate API
-  'https://sts.itau.com.br',            // STS gateway
+  'https://api.gateway.itau.com.br',     // novo gateway do api.itau.com.br
+  'https://secure.gateway.api.itau',     // novo gateway do secure.api.itau
+  'https://api.itau.com.br',             // legado — manter na transicao
+  'https://secure.api.itau',             // legado — manter na transicao
 ];
 
 if (!EXTRATO_BASE_URL) {
-  // Try env var first, then default to secure API
-  EXTRATO_BASE_URL = process.env.ITAU_EXTRATO_URL || EXTRATO_URLS[0];
+  EXTRATO_BASE_URL = EXTRATO_URLS[0];
+}
+
+// v1.2.67 — paths candidatos por host. A documentacao oficial (API Account
+// Statement v1.36.0) lista GET /statements/{statementId} e GET /balances; o
+// prefixo de produto/base URL oficial ainda falta (OpenAPI a baixar no portal).
+// ITAU_EXTRATO_PATH fixa o caminho sem redeploy quando o path oficial for
+// confirmado pelo Itaú (ex.: /account-statement/v1/statements).
+function extratoPaths() {
+  var p = process.env.ITAU_EXTRATO_PATH;
+  if (p) return [p];
+  return [
+    '/corporativo/v2/conta_corrente/extrato',   // legado corporativo
+    '/account-statement/v1/statements',         // estilo Account Statement v1.36.0
+  ];
 }
 
 // Token cache para extrato (credenciais EXCLUSIVAS do extrato)
@@ -45,6 +72,23 @@ function extratoMtls() {
   var key = process.env.ITAU_EXTRATO_CERT_KEY || config.mtls.key || '';
   if (cert && key) return { cert: cert, key: key, hasMtls: true };
   return { cert: null, key: null, hasMtls: false };
+}
+
+// v1.2.67 — agente mTLS com suporte à NOVA CADEIA de certificados (migracao de
+// CA do portal): ITAU_EXTRATO_CA_PEM ou ITAU_CA_PEM adiciona Root CA +
+// intermediario ao trust do agente (formato: PEMs concatenados na env).
+// Alternativa global no Render: NODE_EXTRA_CA_CERTS. Hoje (15/12/2026) os hosts
+// ainda servem cadeia publicamente confiavel — o suporte abaixo cobre a transicao.
+function extratoAgent() {
+  var mtls = extratoMtls();
+  var opts = {};
+  if (mtls.hasMtls) { opts.cert = mtls.cert; opts.key = mtls.key; }
+  var caPem = process.env.ITAU_EXTRATO_CA_PEM || process.env.ITAU_CA_PEM || '';
+  if (caPem) {
+    var blocos = caPem.split(/(?=-----BEGIN )/).filter(function (s) { return s.trim(); });
+    if (blocos.length) opts.ca = blocos;
+  }
+  return new https.Agent(opts);
 }
 
 async function getExtratoToken() {
@@ -71,8 +115,7 @@ async function getExtratoToken() {
     throw new Error('Credenciais Itau nao configuradas para extrato bancario');
   }
 
-  var mtls = extratoMtls();
-  var httpsAgent = mtls.hasMtls ? new https.Agent({ cert: mtls.cert, key: mtls.key }) : undefined;
+  var httpsAgent = extratoAgent();
 
   var params = new URLSearchParams();
   params.append('grant_type', 'client_credentials');
@@ -104,8 +147,7 @@ async function getExtratoToken() {
 async function buscarExtrato(opts) {
   var accessToken = await getExtratoToken();
   var clientId = process.env.ITAU_EXTRATO_CLIENT_ID || config.sispag.clientId || config.itau.clientId;
-  var mtls = extratoMtls();
-  var httpsAgent = mtls.hasMtls ? new https.Agent({ cert: mtls.cert, key: mtls.key }) : undefined;
+  var httpsAgent = extratoAgent();
 
   var conta = (process.env.ITAU_EXTRATO_CONTA || config.banco.conta).replace(/-/g, '');
   var agencia = process.env.ITAU_EXTRATO_AGENCIA || config.banco.agencia;
@@ -120,8 +162,6 @@ async function buscarExtrato(opts) {
   var df = toItauDate(opts.dataFinal);
 
   console.log('[EXTRATO] Buscando extrato: agencia=' + agencia + ' conta=' + conta + ' de ' + opts.dataInicial + ' ate ' + opts.dataFinal);
-
-  var url = EXTRATO_BASE_URL + '/corporativo/v2/conta_corrente/extrato';
 
   var headers = {
     'Authorization': 'Bearer ' + accessToken,
@@ -138,27 +178,44 @@ async function buscarExtrato(opts) {
     conta: conta,
   };
 
-  console.log('[EXTRATO] URL:', url, '| params:', JSON.stringify(params));
+  // v1.2.67 — matriz de candidatos host x path. 401 encerra (problema de token
+  // global); 403/404/rede continuam para o proximo host — o 403 do gateway pode
+  // ser especifico de host/path e os hosts legados estao com migracao de endereco
+  // publicada no portal.
+  var paths = extratoPaths();
+  var candidates = [];
+  if (process.env.ITAU_EXTRATO_URL) {
+    for (var pi = 0; pi < paths.length; pi++) candidates.push(EXTRATO_BASE_URL + paths[pi]);
+  } else {
+    for (var ui = 0; ui < EXTRATO_URLS.length; ui++) {
+      for (var pj = 0; pj < paths.length; pj++) {
+        candidates.push(EXTRATO_URLS[ui] + paths[pj]);
+      }
+    }
+  }
 
-  var response;
+  console.log('[EXTRATO] params:', JSON.stringify(params), '| candidatos:', candidates.length);
+
+  var response = null;
   var lastError = null;
+  var tentativas = [];
 
-  // Try with primary URL first, then fallback
-  for (var u = 0; u < EXTRATO_URLS.length; u++) {
-    var tryUrl = (u === 0) ? url : EXTRATO_URLS[u] + '/corporativo/v2/conta_corrente/extrato';
+  for (var c = 0; c < candidates.length; c++) {
+    var tryUrl = candidates[c];
     try {
       console.log('[EXTRATO] Tentando URL:', tryUrl);
       response = await axios.get(tryUrl, { headers, httpsAgent, timeout: 30000, params });
+      tentativas.push({ url: tryUrl, status: 200 });
       break; // Success
     } catch (tryErr) {
       lastError = tryErr;
       var status = tryErr.response ? tryErr.response.status : 0;
+      tentativas.push({ url: tryUrl, status: status, msg: tryErr.message });
       console.warn('[EXTRATO] URL ' + tryUrl + ' falhou: HTTP ' + status + ' - ' + tryErr.message);
-      if (status === 401 || status === 403) {
-        // Auth error - don't try other URLs with same token
-        break;
+      if (status === 401) {
+        break; // token rejeitado em qualquer host — nao varre o resto
       }
-      // 404 or network error - try next URL
+      // 403/404/rede: tenta o proximo host/path
     }
   }
 
@@ -166,12 +223,12 @@ async function buscarExtrato(opts) {
     var errStatus = lastError && lastError.response ? lastError.response.status : 0;
     var errMsg = lastError ? lastError.message : 'Unknown error';
     if (errStatus === 404) {
-      console.warn('[EXTRATO] Endpoint extrato nao encontrado (404). A API de extrato pode nao estar habilitada para esta conta. Verifique com o Itau se o scope "extrato" esta liberado no seu Client ID.');
+      console.warn('[EXTRATO] 404 em todos os candidatos. Path oficial do produto pode ser outro — confirme o OpenAPI do portal e fixe com ITAU_EXTRATO_PATH.');
     }
     if (errStatus === 403) {
-      console.warn('[EXTRATO] 403 Forbidden no gateway Itau: token aceito mas recurso/app nao autorizado neste path. Confirmar com o Itau: (1) path/base URL oficial do produto Account Statement deste client_id, (2) se a agencia/conta esta VINCULADA ao client_id no API Manager.');
+      console.warn('[EXTRATO] 403 Forbidden do gateway (resposta generica do Itau — sem detalhe de auth). Conferir com implantacaotecnica@itau-unibanco.com.br: (1) base URL/path oficial do Account Statement, (2) vinculo da agencia/conta ao client_id no API Manager, (3) probe: GET /api/v1/itau/extrato/validar-cadeia.');
     }
-    throw new Error('Extrato Itau falhou em todas as URLs: HTTP ' + errStatus + ' - ' + errMsg);
+    throw new Error('Extrato Itau falhou em todos os candidatos: HTTP ' + errStatus + ' - ' + errMsg + ' | tentativas=' + JSON.stringify(tentativas));
   }
 
   var data = response.data;
@@ -248,4 +305,73 @@ async function buscarExtratoNormalizado(dataInicial, dataFinal) {
   });
 }
 
-module.exports = { buscarExtrato, buscarExtratoNormalizado, normalizarTransacao };
+// v1.2.67 (15/12/2026) — validacao oficial do portal ("Como testar"):
+// token OAuth2 + GET /sandbox/ca-validation nos 4 hosts com mTLS + x-itau-apikey,
+// e probe GET /account-statement/v1/balances nos hosts gateway (endpoint da
+// v1.36.0 sem path-param). Diagnostica se o 403 nasce de host/cadeia/credencial.
+async function validarCadeia() {
+  var resultado = { success: true, data_hora: new Date().toISOString(), token: null, hosts: [], balances: [] };
+  var clientId = process.env.ITAU_EXTRATO_CLIENT_ID || config.sispag.clientId || config.itau.clientId || '';
+  var token;
+  try {
+    token = await getExtratoToken();
+    resultado.token = { ok: true, caracteres: (token || '').length };
+  } catch (e) {
+    resultado.token = { ok: false, erro: String(e.message || e) };
+    return resultado;
+  }
+
+  var hosts = ['api.gateway.itau.com.br', 'secure.gateway.api.itau', 'api.itau.com.br', 'secure.api.itau'];
+  for (var i = 0; i < hosts.length; i++) {
+    var h = hosts[i];
+    var item = { host: h, ca_validation: null };
+    try {
+      var r1 = await axios.get('https://' + h + '/sandbox/ca-validation', {
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'x-itau-apikey': clientId,
+          'x-itau-flowID': '1',
+          'x-itau-correlationID': String(Date.now()),
+        },
+        httpsAgent: extratoAgent(),
+        timeout: 25000,
+      });
+      item.ca_validation = { status: r1.status, body: JSON.stringify(r1.data).substring(0, 200) };
+    } catch (e1) {
+      item.ca_validation = {
+        status: e1.response ? e1.response.status : 0,
+        erro: String(e1.message || e1).substring(0, 160),
+        body: e1.response ? JSON.stringify(e1.response.data).substring(0, 160) : null,
+      };
+    }
+    resultado.hosts.push(item);
+  }
+
+  var gatewayHosts = hosts.slice(0, 2);
+  for (var j = 0; j < gatewayHosts.length; j++) {
+    var hg = gatewayHosts[j];
+    var ib = { host: hg, path: '/account-statement/v1/balances', status: null, body: null, erro: null };
+    try {
+      var r2 = await axios.get('https://' + hg + '/account-statement/v1/balances', {
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'x-itau-apikey': clientId,
+          'x-itau-flowID': '1',
+          'x-itau-correlationID': String(Date.now()),
+        },
+        httpsAgent: extratoAgent(),
+        timeout: 25000,
+      });
+      ib.status = r2.status;
+      ib.body = JSON.stringify(r2.data).substring(0, 300);
+    } catch (e2) {
+      ib.status = e2.response ? e2.response.status : 0;
+      ib.erro = String(e2.message || e2).substring(0, 160);
+      ib.body = e2.response ? JSON.stringify(e2.response.data).substring(0, 200) : null;
+    }
+    resultado.balances.push(ib);
+  }
+  return resultado;
+}
+
+module.exports = { buscarExtrato, buscarExtratoNormalizado, normalizarTransacao, getExtratoToken, extratoMtls, extratoAgent, validarCadeia };

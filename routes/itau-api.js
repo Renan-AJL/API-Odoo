@@ -1949,4 +1949,19 @@ router.get('/extrato/cron', async function(req, res) {
   }
 });
 
+// GET /api/v1/itau/extrato/validar-cadeia — v1.2.67 (15/12/2026)
+// Validacao oficial do portal ("Como testar"): token + /sandbox/ca-validation
+// nos hosts novos (gateway) e legados com mTLS + x-itau-apikey, e probe
+// /account-statement/v1/balances nos gateways. Aponta exatamente onde o 403
+// nasce (host/cadeia/credencial) — executar DEPOIS de colar as envs no Render.
+router.get('/extrato/validar-cadeia', apiKeyAuth, async function(req, res) {
+  try {
+    var resultado = await require('../services/itau-extrato').validarCadeia();
+    res.json(resultado);
+  } catch (err) {
+    console.error('[EXTRATO-VALIDAR] ERRO:', err.message);
+    res.status(500).json({ success: false, message: 'Erro na validacao: ' + err.message });
+  }
+});
+
 module.exports = router;
