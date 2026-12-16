@@ -2408,9 +2408,24 @@ async function readPartner(client, db, uid, pwd, partnerId) {
   var cityRef = p.l10n_br_city_id || p.city_id;
   if (cityRef && Array.isArray(cityRef)) cityIbge = await readCityIbge(client, db, uid, pwd, cityRef[0]);
 
+  // v1.2.76 (17/12/2026 — NFe 00075556): o campo CHAR 'city' pode estar VAZIO
+  // mesmo com city_id selecionado (cadastro criado via API/importacao sem o
+  // preenchimento sincronizado). xMun vazio = rejeicao 225 SEFAZ. Fallback:
+  // nome da cidade pelo display_name do city_id ('PONTA GROSSA (84032-455)...'
+  // -> 'PONTA GROSSA'). Se nem city nem city_id existem, segue vazio e o
+  // validador do sieg-nfe-xml.js BLOQUEIA com mensagem clara para corrigir
+  // o cadastro — nunca mais manda <xMun/> para a SEFAZ.
+  var cityNome = p.city || '';
+  if (!cityNome && cityRef && cityRef[1]) {
+    cityNome = String(cityRef[1]).split(' (')[0].trim();
+    if (cityNome) {
+      console.log('[SIEG-EMIT] xMun DEST pelo city_id (campo Cidade vazio no cadastro): %s', cityNome);
+    }
+  }
+
   // AJL 21/10/2026: a tabela IBGE 2026 gravada no middleware manda sobre o Odoo.
   // Se o codigo do Odoo divergir (ou faltar) -> usa o da tabela (fix rejeicao 274).
-  var tabelaIbgeDest = ibgeMunicipios.lookup(stateCode, p.city);
+  var tabelaIbgeDest = ibgeMunicipios.lookup(stateCode, cityNome);
   if (tabelaIbgeDest) {
     if (cityIbge && cityIbge !== tabelaIbgeDest) {
       console.log('[SIEG-EMIT] cMun DEST CORRIGIDO pela tabela IBGE: %s/%s %s -> %s', p.city, stateCode, cityIbge, tabelaIbgeDest);
@@ -2453,7 +2468,7 @@ async function readPartner(client, db, uid, pwd, partnerId) {
     street: p.street || '',
     number: p.number || 'S/N',
     street2: p.street2 || p.district || '',
-    city: p.city || '',
+    city: cityNome,
     state: stateCode,
     zip: p.zip || '',
     city_ibge_code: cityIbge,

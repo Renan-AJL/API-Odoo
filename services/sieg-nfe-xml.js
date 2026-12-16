@@ -405,7 +405,11 @@ function gerarXmlNFe(data) {
   if (!company.inscr_est) xmlErrors.push('IE emitente vazia');
   if (!company.street) xmlErrors.push('Logradouro emitente vazio');
   if (!company.city_ibge_code) xmlErrors.push('cMunFG/cMun emitente vazio');
-  if (!company.city) xmlWarnings.push('xMun emitente vazio');
+  // v1.2.76 (17/12/2026 — NFe 00075556): xMun vazio gera rejeicao 225 SEFAZ
+  // (cvc-pattern-valid: Value '' for type xMun TEndereco) — era apenas WARNING
+  // e o XML ia com <xMun/>. Promovido a ERRO BLOQUEANTE (nao envia XML sabidamente
+  // rejeitavel — mesmo principio do fix 30/10 da NFe 00073379).
+  if (!company.city) xmlErrors.push('xMun emitente vazio (Cidade da empresa no cadastro)');
   if (!company.state) xmlErrors.push('UF emitente vazia');
 
   // --- Destinatario ---
@@ -427,7 +431,12 @@ function gerarXmlNFe(data) {
   if (!(partner.xNome || partner.legal_name)) xmlErrors.push('Nome destinatario vazio'); // 30/10: nome do cadastro primeiro
   if (!partner.street) xmlErrors.push('Logradouro destinatario vazio');
   if (!partner.city_ibge_code) xmlErrors.push('cMun destinatario vazio');
-  if (!partner.city) xmlWarnings.push('xMun destinatario vazio');
+  // v1.2.76 (17/12/2026 — NFe 00075556 RENATHA): campo Cidade (char) do cliente
+  // vazio no cadastro — com cMun preenchido via x_studio_codigo_municipio, o XML
+  // passava nas checagens (cMun ok) mas ia com <xMun/> VAZIO e a SEFAZ devolvia
+  // 225 cvc-pattern-valid (TEndereco xMun). Agora BLOQUEIA com mensagem clara
+  // ANTES de enviar (o correto e preencher a Cidade do cliente no cadastro).
+  if (!partner.city) xmlErrors.push('xMun destinatario vazio — preencha o campo CIDADE do cliente no cadastro dele e reemita');
   if (!partner.state) xmlErrors.push('UF destinatario vazia');
 
   // IE destinatário: log info (validacao já feita pelo calcIndIEDest)
