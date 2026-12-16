@@ -348,6 +348,27 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     } else if (captura && captura.acao === 'aguardando') {
       extra += '<br/>Pedido aguardando ACEITE do cliente na CrediPay (e-mail enviado a ele) — NF-e será capturada automaticamente quando aceitar.';
     }
+    // v1.2.73 — a rota REGISTRA o pedido na fatura ela própria. Antes só o botão
+    // SA gravava; chamada direta (curl/Integração) criava pedido capturado sem
+    // registro na fatura e o próximo clique criava DUPLICADO — a CrediPay recusou
+    // o 2º capture com "Invoice with the given invoice number already exists"
+    // (5ee1be2d, fatura 00075491, 16/12). Registro direto evita isso de vez.
+    try {
+      await odooExec('account.move', 'write', [[inv.id], {
+        x_studio_credix_order_id: order.id,
+        x_studio_credix_status: credix.mapStatus(stFinal),
+        x_studio_credix_cancelado: false,
+        x_studio_credix_boletos_html: credix.boletosHtml(order),
+      }]);
+      await odooExec('account.move', 'message_post', [[inv.id]], {
+        body: '<b>PEDIDO CREDIPAY REGISTRADO NA FATURA</b> (middleware v1.2.73)<br/>'
+          + credix.resumoPedido(order, extra)
+          + '<br/>Campos da aba CrediPay gravados pelo próprio middleware — qualquer origem de chamada (botão, API ou cron) deixa o registro consistente.',
+        message_type: 'comment', subtype_xmlid: 'mail.mt_note',
+      });
+    } catch (eReg) {
+      logger.error('[CREDIX] registrar pedido na fatura ' + odooId + ': ' + eReg.message);
+    }
     return res.json({
       success: true,
       order_id: order.id,
@@ -395,6 +416,17 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
     }
     order = await credix.obterPedido(orderId);
     var stDepois = String(order.displayStatus || order.status || '');
+    // v1.2.73 — registra o cancelamento/reembolso na fatura também quando a
+    // chamada é direta (mesmo buraco do /processar: sem o flag, o Emitir
+    // recriaria pedido sobre pedido cancelado).
+    try {
+      await odooExec('account.move', 'write', [[inv.id], {
+        x_studio_credix_cancelado: true,
+        x_studio_credix_status: acaoUsada === 'reembolso' ? credix.mapStatus(stDepois) : 'cancelado',
+      }]);
+    } catch (eReg) {
+      logger.error('[CREDIX] registrar cancelamento fatura ' + odooId + ': ' + eReg.message);
+    }
     return res.json({
       success: true,
       acao: acaoUsada,
