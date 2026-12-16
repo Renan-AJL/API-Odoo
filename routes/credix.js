@@ -626,7 +626,11 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
   }
   var fmt = taxId.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
   try {
-    var saida = { success: true, tax_id: taxId, cnpj_fmt: fmt };
+    var saida = { success: true, tax_id: taxId, cnpj_fmt: fmt,
+      // v1.2.71 (regra do Marcus): o Odoo só grava limites/status quando a
+      // resposta vem de PRODUÇÃO — staging é ambiente de TESTES e nunca
+      // representa o crédito real do comprador.
+      ambiente: (credix.baseUrl().indexOf('pre.') !== -1 ? 'STAGING' : 'PRODUCAO') };
     var buyer = await credix.buscarComprador(taxId);
     var resultado;
     var motivo = null;

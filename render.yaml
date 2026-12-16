@@ -67,9 +67,12 @@ services:
       - key: ODOO_API_KEY
         sync: false
       # --- CrediPay / Credix (boletos BolePix) ---
-      # Chave de STAGING (Marcus 11/12/2026): só api.pre.credix.finance.
-      # Quando a CrediPay liberar a chave de PRODUÇÃO, trocar a URL abaixo
-      # para https://api.credix.finance e atualizar a chave.
+      # v1.2.71 (16/12/2026): chave atual segue de STAGING (só api.pre.credix.finance).
+      # O Odoo SÓ grava limites/status de comprador quando a resposta vem de
+      # PRODUÇÃO (o middleware declara "ambiente" na resposta da consulta).
+      # Quando a CrediPay LIBERAR a chave de produção: atualizar CREDIX_API_KEY
+      # no dashboard do Render e trocar a URL abaixo para https://api.credix.finance
+      # (ou remover esta linha — o default do código já é produção).
       - key: CREDIX_API_KEY
         sync: false
       - key: CREDIX_BASE_URL
