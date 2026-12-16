@@ -271,7 +271,10 @@ function montarInstallments(forma, valorBaseCents) {
 // HTML dos boletos (repayments) para a aba Credix da fatura
 // ------------------------------------------------------------
 function boletosHtml(order) {
-  var reps = (order && order.repayments) || [];
+  // v1.2.78: ordena por vencimento — a API devolve repayments em ordem instável
+  var reps = (((order && order.repayments) || []).slice()).sort(function (a, b) {
+    return String(a.dueDate || '').localeCompare(String(b.dueDate || ''));
+  });
   if (!reps.length) {
     return '<p style="margin:4px 0;color:#666">Boletos ainda não foram emitidos — nascem quando o pedido é '
       + '<b>Captured</b> (após o cliente aceitar e a NF-e ser validada pela CrediPay).</p>';
@@ -311,7 +314,10 @@ function boletosHtml(order) {
 // 'datas' com 'mimetype' asserta no Odoo 19).
 // ------------------------------------------------------------
 async function anexarBoletosPdf(odooExec, fatura, order) {
-  var reps = (order && order.repayments) || [];
+  // v1.2.78: itera por vencimento (cópia ordenada) — ordem estável das mensagens
+  var reps = (((order && order.repayments) || []).slice()).sort(function (a, b) {
+    return String(a.dueDate || '').localeCompare(String(b.dueDate || ''));
+  });
   var resultado = [];
   for (var i = 0; i < reps.length; i++) {
     var rp = reps[i] || {};
@@ -320,7 +326,15 @@ async function anexarBoletosPdf(odooExec, fatura, order) {
       + String((fatura && fatura.name) || (fatura && fatura.id) || 'FATURA').replace(/[^A-Za-z0-9._-]/g, '_');
     var venc = rp.dueDate ? String(rp.dueDate).substring(0, 10) : '';
     if (venc) nomeBase += '_' + venc;
-    if (reps.length > 1) nomeBase += '_' + (i + 1) + 'de' + reps.length;
+    // v1.2.78 (17/12/2026 — fatura 75531): sufixo DETERMINÍSTICO pela DUPLICATA do
+    // boleto (rp.duplicata/documentNumber '75531-2' -> '2de3'), NÃO pela posição
+    // do array (i+1). A API devolve repayments em ordem INSTÁVEL (2-1-3 na 75531)
+    // — nomes variavam entre chamadas e a idempotência por nome falhava,
+    // duplicando anexos a cada /status ou webhook.
+    var dup = String(rp.duplicata || '');
+    if (!dup && rp.documentNumber) dup = String(rp.documentNumber).split('-').pop() || '';
+    if (!dup) dup = String(i + 1);
+    if (reps.length > 1) nomeBase += '_' + dup + 'de' + reps.length;
     var nome = nomeBase + '.pdf';
     // idempotência: attachment com o mesmo nome já amarrado a esta fatura?
     var existente = null;
