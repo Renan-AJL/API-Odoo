@@ -197,7 +197,9 @@ const config = {
   // --- CrediPay / Credix (boletos BolePix, antecipação D+1) ---
   credix: {
     apiKey: process.env.CREDIX_API_KEY || '',
-    baseUrl: process.env.CREDIX_BASE_URL || 'https://api.pre.credix.finance',
+    // v1.2.70: default agora é PRODUÇÃO (api.credix.finance) — o painel que o
+    // time consulta é produção; staging só via env CREDIX_BASE_URL explícito.
+    baseUrl: process.env.CREDIX_BASE_URL || 'https://api.credix.finance',
     sellerTaxId: process.env.CREDIX_SELLER_TAXID || '22603750000190',
     processingMode: process.env.CREDIX_PROCESSING_MODE || 'DDF',
   },

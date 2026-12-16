@@ -599,6 +599,12 @@ function msgResultado(resultado, resumo, extra) {
       + 'Mediana de ~2 min. O resultado chega AUTOMATICAMENTE neste contato quando a CrediPay responder; '
       + 'se preferir, clique Atualizar Credix em alguns minutos.';
   }
+  if (resultado === 'nao_elegivel') {
+    return 'NÃO ELEGÍVEL na CrediPay — o comprador não atende aos critérios atuais de crédito.<br/>'
+      + 'Limite aprovado: <b>R$ 0,00</b> — nenhum boleto CrediPay pode ser emitido para este cliente agora.<br/>'
+      + 'Para aprimorar a análise: no PAINEL da CrediPay (aba Compradores) use <b>Enviar documentos</b> ou <b>Open Finance</b> '
+      + '(Copiar link / Abrir página). Quando a CrediPay reavaliar, clique <b>Atualizar Credix</b> para trazer o resultado real.';
+  }
   if (resultado === 'recusado') {
     return 'ANÁLISE RECUSADA pela CrediPay.<br/>Motivo: ' + ((extra && extra.motivo) || '—')
       + '<br/>A CrediPay NÃO permite nova tentativa automática para CNPJs recusados.';
@@ -655,27 +661,36 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
         }
       }
     } else {
-      // Consulta (1ª vez): dispara a análise e aguarda o máximo dentro do timeout do Odoo
+      // v1.2.70 (regra do Marcus): Consulta Credix SÓ ENVIA a solicitação de
+      // análise — sem espera longa aqui. O resultado real (elegível ou não +
+      // valor aprovado) é trazido pelo botão ATUALIZAR CREDIX (1–2 min).
+      // Nenhum limite é gravado nesta etapa.
       var req1 = await credix.solicitarAnaliseCredito(taxId);
       requestId = String((req1 && req1.id) || '');
       saida.request_id = requestId;
       statusCredipay = String((req1 && req1.status) || 'Pending');
-      var anal2 = statusCredipay === 'Finished' ? req1 : await aguardarAnalise(requestId, 75000);
-      statusCredipay = String((anal2 && anal2.status) || 'Pending');
       if (statusCredipay === 'Finished') {
         buyer = await credix.buscarComprador(taxId);
         resultado = buyer ? 'aprovado' : 'falha';
         if (!buyer) motivo = 'Análise concluída mas o comprador ainda não retorna na consulta (aguarde alguns minutos).';
       } else if (statusCredipay === 'Rejected') {
         resultado = 'recusado';
-        motivo = (anal2 && anal2.reason) || '—';
+        motivo = (req1 && req1.reason) || '—';
       } else if (statusCredipay === 'Failed') {
         resultado = 'falha';
-        motivo = (anal2 && anal2.reason) || '—';
-        retryAfter = (anal2 && (anal2.retry_after || anal2.retryAfter)) || null;
+        motivo = (req1 && req1.reason) || '—';
+        retryAfter = (req1 && (req1.retry_after || req1.retryAfter)) || null;
       } else {
         resultado = 'em_analise';
       }
+    }
+
+    // v1.2.70: comprador existe mas NÃO ELEGÍVEL — espelho do painel CrediPay
+    // ("Não elegível — não atende aos critérios atuais de crédito", limite R$ 0,00).
+    // Só faz sentido quando há resposta real da CrediPay (não sobrescreve recusado/falha).
+    if (buyer && !buyer.frozen && buyer.eligible === false && resultado !== 'recusado' && resultado !== 'falha') {
+      resultado = 'nao_elegivel';
+      motivo = buyer.reason || 'O comprador não atende aos critérios atuais de crédito.';
     }
 
     var resumo = credix.resumoComprador(buyer);
