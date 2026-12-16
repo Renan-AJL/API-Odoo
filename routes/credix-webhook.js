@@ -257,26 +257,32 @@ router.post('/', async function(req, res) {
     if (Object.keys(vals).length) {
       await odooExec('account.move', 'write', [[move.id], vals]);
     }
-    if (notas.sucesso.length) {
-      // Odoo 19: message_post é KEYWORD-ONLY — args = [[ids]], corpo vai em kwargs
-      await odooExec('account.move', 'message_post', [[move.id]], {
-        body: '<b>WEBHOOK CREDIPAY</b> (' + tipo + ')<br/>' + notas.sucesso.join('<br/>')
-          + (notas.html ? '<br/>' + notas.html : ''),
-        message_type: 'comment', subtype_xmlid: 'mail.mt_note',
-      });
-    }
     // v1.2.74 — PDF do boleto como ARQUIVO anexo (padrão, demanda do Marcus 16/12).
     // Eventos com boletos: captura (boletos nascem), criação e cancelamento.
     // Idempotente por nome do anexo; falha não derruba o evento (200).
+    var anexouPdf = false;
     if (order && ['order.captured', 'order.partially_captured', 'repayment.created', 'repayment.cancelled'].indexOf(tipo) >= 0) {
       try {
         var anexos = await credix.anexarBoletosPdf(odooExec, { id: move.id, name: move.name }, order);
         if (anexos && anexos.length) {
+          anexouPdf = anexos.some(function(a) { return a.status === 'anexado' || a.status === 'ja_anexado'; });
           logger.info('[CREDIX-WH] anexos boleto (' + tipo + '): ' + JSON.stringify(anexos));
         }
       } catch (eAn) {
         logger.error('[CREDIX-WH] anexar PDFs dos boletos falhou (evento segue 200): ' + eAn.message);
       }
+    }
+    // v1.2.74 — quando o PDF já foi anexado ao chatter, NÃO repetir a tabela de
+    // boletos no post do webhook (o quadro completo — linha digitável + PDF —
+    // já está na mensagem do anexo, mt_comment visível ao cliente). Sem anexo,
+    // mantém a tabela com os links como antes (informação preservada).
+    if (notas.sucesso.length) {
+      // Odoo 19: message_post é KEYWORD-ONLY — args = [[ids]], corpo vai em kwargs
+      await odooExec('account.move', 'message_post', [[move.id]], {
+        body: '<b>WEBHOOK CREDIPAY</b> (' + tipo + ')<br/>' + notas.sucesso.join('<br/>')
+          + (notas.html && !anexouPdf ? '<br/>' + notas.html : ''),
+        message_type: 'comment', subtype_xmlid: 'mail.mt_note',
+      });
     }
     return res.json({ success: true });
   } catch (e) {
