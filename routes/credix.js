@@ -536,6 +536,22 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
     } else if (captura && captura.acao === 'erro') {
       extra = '<b>Captura da NF-e falhou:</b> ' + captura.erro;
     }
+    // v1.2.77 (17/12/2026 — fatura 00075531): o /status também ANEXA os PDFs dos
+    // boletos (padrão v1.2.74). Gap real: pedido capturado às 20:00 com o deploy
+    // ainda em 1.2.73 (/processar sem anexo) e o webhook order.captured perdido
+    // (redeploy) → o cron de 30 min sincronizava status/boletos_html mas NUNCA
+    // anexava os PDFs. Agora a varredura de 30 min é a auto-cura completa:
+    // quando o pedido vem Captured com repayments, baixa e anexa (idempotente
+    // por nome — chamadas repetidas não duplicam; sem repayments não faz nada).
+    var anexosPdf = [];
+    try {
+      anexosPdf = await credix.anexarBoletosPdf(odooExec, { id: inv.id, name: inv.name }, order) || [];
+      if (anexosPdf.length) {
+        logger.info('[CREDIX] anexos boleto via /status fatura ' + odooId + ': ' + JSON.stringify(anexosPdf));
+      }
+    } catch (eAn) {
+      logger.error('[CREDIX] anexar PDFs via /status fatura ' + odooId + ' (segue resposta): ' + eAn.message);
+    }
     return res.json({
       success: true,
       order_id: orderId,
@@ -546,6 +562,7 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
       mensagem_operacional: credix.mensagemOperacional(st),
       taxa_efetiva: fees ? Math.round(fees.totalFee * 10000) / 100 : null,
       credix_capture: captura,
+      anexos_pdf: anexosPdf,
       credix_order: {
         id: order.id, status: order.status, displayStatus: order.displayStatus,
         errors: errosPedido,
