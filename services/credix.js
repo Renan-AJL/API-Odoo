@@ -296,6 +296,98 @@ function boletosHtml(order) {
     + linhas + '</table>';
 }
 
+// ------------------------------------------------------------
+// v1.2.74 — PDF do boleto como ARQUIVO anexo ao chatter (PADRÃO)
+// Demanda do Marcus (16/12/2026): na fatura só havia o LINK na aba CrediPay;
+// agora todo boleto com pdfUrl é BAIXADO e anexado como arquivo ao chatter
+// (ir.attachment + message_post com attachment_ids), nos caminhos
+// order.captured / order.partially_captured / repayment.created /
+// repayment.cancelled (webhook) e /processar (registro do pedido).
+// Idempotente: anexo = Boleto_CrediPay_<fatura>_<venc>[_i_de_N].pdf — se já
+// existe attachment com esse nome (evento reentregado pela Svix, 2º evento do
+// mesmo boleto), pula download e mensagem. Falha de download NÃO derruba o
+// fluxo do chamador (console.warn — segue com o link na aba CrediPay).
+// Attachment usa o padrão do odoo-push (raw base64 + mimetype — o campo
+// 'datas' com 'mimetype' asserta no Odoo 19).
+// ------------------------------------------------------------
+async function anexarBoletosPdf(odooExec, fatura, order) {
+  var reps = (order && order.repayments) || [];
+  var resultado = [];
+  for (var i = 0; i < reps.length; i++) {
+    var rp = reps[i] || {};
+    if (!rp.pdfUrl) continue;
+    var nomeBase = 'Boleto_CrediPay_'
+      + String((fatura && fatura.name) || (fatura && fatura.id) || 'FATURA').replace(/[^A-Za-z0-9._-]/g, '_');
+    var venc = rp.dueDate ? String(rp.dueDate).substring(0, 10) : '';
+    if (venc) nomeBase += '_' + venc;
+    if (reps.length > 1) nomeBase += '_' + (i + 1) + 'de' + reps.length;
+    var nome = nomeBase + '.pdf';
+    // idempotência: attachment com o mesmo nome já amarrado a esta fatura?
+    var existente = null;
+    try {
+      existente = await odooExec('ir.attachment', 'search_read',
+        [[['res_model', '=', 'account.move'], ['res_id', '=', fatura.id], ['name', '=', nome]]],
+        { fields: ['id'], limit: 1 });
+    } catch (eS) { existente = null; }
+    if (existente && existente.length) {
+      resultado.push({ boleto: i + 1, nome: nome, attachment_id: existente[0].id, status: 'ja_anexado' });
+      continue;
+    }
+    // download do PDF (BTG/CrediPay) — nunca derruba o fluxo
+    var pdfB64 = null;
+    try {
+      var respPdf = await axios.get(rp.pdfUrl, {
+        responseType: 'arraybuffer', timeout: 30000, maxContentLength: 8 * 1024 * 1024,
+      });
+      var buf = Buffer.from(respPdf.data);
+      if (buf.length > 5 && buf.slice(0, 5).toString('ascii') === '%PDF-') {
+        pdfB64 = buf.toString('base64');
+      } else {
+        console.warn('[CREDIX-ANEXO] resposta não é PDF (magic bytes), pulado: ' + rp.pdfUrl);
+      }
+    } catch (eD) {
+      console.warn('[CREDIX-ANEXO] download falhou (' + nome + '), segue com link: ' + eD.message);
+    }
+    if (!pdfB64) {
+      resultado.push({ boleto: i + 1, nome: nome, status: 'download_falhou' });
+      continue;
+    }
+    var attId = await odooExec('ir.attachment', 'create', [{
+      name: nome,
+      raw: pdfB64,
+      mimetype: 'application/pdf',
+      res_model: 'account.move',
+      res_id: fatura.id,
+      description: 'Boleto CrediPay pedido ' + (order.id || ''),
+    }]);
+    if (Array.isArray(attId)) attId = attId[0]; // Odoo 19 pode devolver aninhado
+    var bodyAnexo = '<b>Boleto CrediPay (PDF) anexado</b> — pedido ' + (order.id || '')
+      + '<br/><b>Vencimento:</b> ' + fmtData(rp.dueDate)
+      + ' · <b>Valor:</b> ' + fmtMoeda(rp.totalAmountCents)
+      + (rp.paymentCode ? '<br/><b>Linha digitável:</b> ' + rp.paymentCode : '')
+      + '<br/>Arquivo: ' + nome;
+    try {
+      await odooExec('account.move', 'message_post', [[fatura.id]], {
+        body: bodyAnexo,
+        message_type: 'comment', subtype_xmlid: 'mail.mt_comment',
+        attachment_ids: [attId],
+      });
+    } catch (eMp) {
+      // quirk do trial: message_post com attachment_ids pode falhar —
+      // posta sem e depois liga o anexo à mensagem (write mail.message)
+      var msgId = await odooExec('account.move', 'message_post', [[fatura.id]], {
+        body: bodyAnexo,
+        message_type: 'comment', subtype_xmlid: 'mail.mt_comment',
+      });
+      if (Array.isArray(msgId)) msgId = msgId[0];
+      await odooExec('mail.message', 'write', [[msgId]],
+        { attachment_ids: [[4, attId]] });
+    }
+    resultado.push({ boleto: i + 1, nome: nome, attachment_id: attId, status: 'anexado' });
+  }
+  return resultado;
+}
+
 // Mensagem operacional por status do pedido (v1.2.60) — aparece no chatter
 // e na resposta das rotas, explicando O QUE FALTA para o boleto nascer.
 function mensagemOperacional(status) {
@@ -372,6 +464,7 @@ module.exports = {
   buscarPedidos: buscarPedidos,
   montarInstallments: montarInstallments,
   boletosHtml: boletosHtml,
+  anexarBoletosPdf: anexarBoletosPdf,
   resumoPedido: resumoPedido,
   mensagemOperacional: mensagemOperacional,
   obterSessaoWebhooks: obterSessaoWebhooks,

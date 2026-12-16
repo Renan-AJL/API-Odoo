@@ -265,6 +265,19 @@ router.post('/', async function(req, res) {
         message_type: 'comment', subtype_xmlid: 'mail.mt_note',
       });
     }
+    // v1.2.74 — PDF do boleto como ARQUIVO anexo (padrão, demanda do Marcus 16/12).
+    // Eventos com boletos: captura (boletos nascem), criação e cancelamento.
+    // Idempotente por nome do anexo; falha não derruba o evento (200).
+    if (order && ['order.captured', 'order.partially_captured', 'repayment.created', 'repayment.cancelled'].indexOf(tipo) >= 0) {
+      try {
+        var anexos = await credix.anexarBoletosPdf(odooExec, { id: move.id, name: move.name }, order);
+        if (anexos && anexos.length) {
+          logger.info('[CREDIX-WH] anexos boleto (' + tipo + '): ' + JSON.stringify(anexos));
+        }
+      } catch (eAn) {
+        logger.error('[CREDIX-WH] anexar PDFs dos boletos falhou (evento segue 200): ' + eAn.message);
+      }
+    }
     return res.json({ success: true });
   } catch (e) {
     logger.error('[CREDIX-WH] falhou processar ' + tipo + ': ' + e.message);

@@ -369,6 +369,17 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     } catch (eReg) {
       logger.error('[CREDIX] registrar pedido na fatura ' + odooId + ': ' + eReg.message);
     }
+    // v1.2.74 — PDF dos boletos como ARQUIVO anexo (padrão, demanda do Marcus 16/12).
+    // Só faz algo quando o pedido já tem repayments com pdfUrl (pedido capturado
+    // com boletos nascidos — ex.: chamada direta repetida ou cron); idempotente.
+    try {
+      var anexos = await credix.anexarBoletosPdf(odooExec, { id: inv.id, name: inv.name }, order);
+      if (anexos && anexos.length) {
+        logger.info('[CREDIX] anexos boleto fatura ' + odooId + ': ' + JSON.stringify(anexos));
+      }
+    } catch (eAn) {
+      logger.error('[CREDIX] anexar PDFs boletos fatura ' + odooId + ': ' + eAn.message);
+    }
     return res.json({
       success: true,
       order_id: order.id,
