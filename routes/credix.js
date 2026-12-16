@@ -484,6 +484,9 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
       }
     }
     var fees = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
+    var errosPedido = (order.errors || []).map(function(e) {
+      return (e && (e.message || e.error || e.code || e.errorCode)) || String(e);
+    });
     var extra = '';
     if (captura && captura.acao === 'capturado') {
       extra = '<b>NF-e capturada automaticamente</b> (XML ' + captura.origem_xml + ') — boletos nascem após a validação.';
@@ -500,9 +503,38 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
       mensagem_operacional: credix.mensagemOperacional(st),
       taxa_efetiva: fees ? Math.round(fees.totalFee * 10000) / 100 : null,
       credix_capture: captura,
+      credix_order: {
+        id: order.id, status: order.status, displayStatus: order.displayStatus,
+        errors: errosPedido,
+        invoices_n: (order.invoices || []).length,
+        created_at: order.createdAt,
+        external_id: order.externalId || null,
+      },
     });
   } catch (e) {
     logger.error('[CREDIX] status fatura ' + odooId + ': ' + e.message);
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
+  }
+});
+
+// ============================================================
+// GET /pedido/:orderId — JSON cru do pedido CrediPay (diagnóstico):
+// order.errors[] detalhado após NfValidationFailed, invoices, boletos.
+// v1.2.72 — audita qualquer pedido sem precisar da fatura no Odoo
+// (ex.: pedidos duplicados por duplo clique no botão Emitir).
+// ============================================================
+router.get('/pedido/:orderId', apiKeyAuth, async function(req, res) {
+  var orderId = String(req.params.orderId || '').trim();
+  if (!orderId) return res.json({ success: false, message: 'orderId obrigatório' });
+  try {
+    var order = await credix.obterPedido(orderId);
+    var erros = (order.errors || []).map(function(e) {
+      return (e && (e.message || e.error || e.code || e.errorCode)) || String(e);
+    });
+    return res.json({ success: true, order: order, errors: erros,
+      boletos_html: credix.boletosHtml(order), resumo: credix.resumoPedido(order, '') });
+  } catch (e) {
+    logger.error('[CREDIX] pedido ' + orderId + ': ' + e.message);
     return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
   }
 });

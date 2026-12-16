@@ -229,6 +229,7 @@ router.post('/', async function(req, res) {
     } else if (tipo === 'order.validation.failed') {
       notas.novoStatus = 'falha_validacao';
       var motivos = (data && (data.errors || data.reason || data.message)) || evento.errors || '';
+      if ((!motivos || motivos === '') && order && order.errors) motivos = order.errors; // v1.2.72: detalhe no próprio pedido
       if (Array.isArray(motivos)) motivos = motivos.slice(0, 6).map(function(m) {
         return typeof m === 'string' ? m : (m && (m.message || m.error || m.errorCode)) || JSON.stringify(m);
       }).join(' | ');
