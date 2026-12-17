@@ -9,6 +9,7 @@
  *   POST /api/v1/credix/capturar        {odoo_id}          — envia/recaptura o XML da NF
  *   POST /api/v1/credix/cancelar        {odoo_id}          — cancel ANTES da NF, refund APÓS
  *   GET  /api/v1/credix/status/:odooId                     — status + auto-capture (cron)
+ *   GET  /api/v1/credix/compradores?todos=1                — levantamento de TODOS os compradores (v1.2.82, read-only)
  *   POST /api/v1/credix/webhook                            — webhooks CrediPay (Svix)
  *   GET  /api/v1/credix/ping            — testa a chave e o ambiente
  *
@@ -999,6 +1000,57 @@ router.post('/testar-vencimentos', apiKeyAuth, async function(req, res) {
       conclusao: aceito
         ? 'ESQUEMA ACEITO — o array com maturityDate passou na validação de parcelas (a recusa é só o comprador inexistente, esperada e segura)'
         : 'Analise o credix_code: se citar INSTALLMENT/MATURITY/PAYMENT_TERM, o esquema de datas foi recusado pela CrediPay' });
+  }
+});
+
+// ============================================================
+// GET /compradores (v1.2.82) — LEVANTAMENTO de todos os compradores
+// CrediPay do vendedor: CNPJ, nome, limite aprovado, limite disponível
+// (+ prazo, elegibilidade, frozen). SOMENTE LEITURA — NÃO grava nada
+// no Odoo (fonte da planilha de importação; atualização dos contatos
+// é feita à parte). Doc oficial: GET /v2/buyers sem taxId lista os
+// compradores do vendedor com paginação page/take (1-100) e total.
+// Params:
+//   ?todos=1          — pagina tudo (take=100, cap de 50 páginas/5000) e
+//                       devolve { total, devolvidos, compradores:[resumo] }
+//   ?page=&take=      — devolve a página CRUA da CrediPay (p/ conferência)
+// ============================================================
+router.get('/compradores', apiKeyAuth, async function(req, res) {
+  var todos = (req.query.todos === '1' || req.query.todos === 'true');
+  var ambiente = (credix.baseUrl().indexOf('pre.') !== -1 ? 'STAGING' : 'PRODUCAO');
+  try {
+    if (!todos) {
+      var bruto = await credix.listarCompradores(req.query.page, req.query.take);
+      return res.json({ success: true, ambiente: ambiente, bruto: bruto });
+    }
+    var pagina = 1, total = null, compradores = [], brutas = 0;
+    while (pagina <= 50) { // cap de segurança: 50 x 100 = 5000 compradores
+      var r = await credix.listarCompradores(pagina, 100);
+      var lista = (r && r.data) || [];
+      brutas++;
+      if (total === null && r && r.total !== undefined && r.total !== null) total = parseInt(r.total, 10) || null;
+      for (var i = 0; i < lista.length; i++) {
+        var b = lista[i];
+        var o = credix.resumoComprador(b);
+        // extras úteis p/ o levantamento (não existem no resumo padrão)
+        o.motivo = String(b.reason || '');
+        o.inativo = !!b.inactive;
+        o.atualizado_limite_em = String(b.creditLimitUpdatedAt || '');
+        o.grupo_economico_id = String(b.economicGroupId || '');
+        compradores.push(o);
+      }
+      if (!lista.length) break;
+      if (total && compradores.length >= total) break;
+      if (lista.length < 100) break;
+      pagina++;
+    }
+    logger.info('[CREDIX] levantamento compradores: ' + compradores.length
+      + ' de total ' + total + ' (' + brutas + ' páginas) — ' + ambiente);
+    return res.json({ success: true, ambiente: ambiente, total: total,
+      devolvidos: compradores.length, compradores: compradores });
+  } catch (e) {
+    logger.error('[CREDIX] /compradores falhou: ' + e.message);
+    return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
   }
 });
 

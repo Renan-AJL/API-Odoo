@@ -208,6 +208,18 @@ function buscarPedidos(query) {
 }
 
 // ------------------------------------------------------------
+// v1.2.82 — LEVANTAMENTO de compradores: GET /v2/buyers SEM taxId
+// lista TODOS os compradores do vendedor (doc oficial: paginação com
+// page/take 1-100 + total no corpo). Fonte da planilha CNPJ/nome/
+// limite aprovado/limite disponível. SOMENTE LEITURA.
+// ------------------------------------------------------------
+function listarCompradores(pagina, take) {
+  var p = Math.max(1, parseInt(pagina || 1, 10) || 1);
+  var t = Math.min(100, Math.max(1, parseInt(take || 100, 10) || 100));
+  return credixRequest('GET', '/v2/buyers?page=' + p + '&take=' + t);
+}
+
+// ------------------------------------------------------------
 // Análise de crédito (v1.2.65 — Consulta Credix no Contato)
 // Doc: "0. Criação de compradores" — POST /v2/credit-limit/request
 // dispara a análise (assíncrona: ~2 min na metade dos casos; 2% passam
@@ -629,6 +641,7 @@ module.exports = {
   reembolsarPedido: reembolsarPedido,
   cancelarPedido: cancelarPedido,
   buscarPedidos: buscarPedidos,
+  listarCompradores: listarCompradores,
   montarInstallments: montarInstallments,
   montarInstallmentsComDatas: montarInstallmentsComDatas,
   boletosHtml: boletosHtml,
