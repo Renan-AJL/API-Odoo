@@ -268,6 +268,78 @@ function montarInstallments(forma, valorBaseCents) {
 }
 
 // ------------------------------------------------------------
+// v1.2.79 — Parcelas com DATA DE VENCIMENTO personalizada (maturityDate)
+// Demanda AJL 17/12/2026: escolher as datas dos boletos CrediPay como já se
+// faz no boleto Itaú (parcelas editáveis — demanda 22/10/2026, fonte
+// x_fatura.parcela). A doc oficial do POST /v2/orders (InstallmentsDto)
+// aceita, POR parcela, termDays OU maturityDate ("Deve ser fornecida essa ou
+// termDays, mas não ambos") — hoje o /processar só envia termDays e a
+// CrediPay calcula os vencimentos = emissão da NF + dias, com rolagem para
+// dia útil (comprovado na 75531: 16/12 + 30/60/90 -> 15/01, 15/02 (domingo
+// +1) e 16/03).
+//
+// parcelasCfg: [{numero, data (YYYY-MM-DD), valor}] lidas do x_fatura.parcela
+// Regras de segurança:
+//   - contagem das parcelas configuradas DEVE ser igual à da forma — senão
+//     segue o plano termDays (comportamento atual, nada muda);
+//   - data no passado/inválida -> descarta a personalização inteira (nunca
+//     envia plano misto) e devolve o motivo;
+//   - soma dos valores configurados bate com o valor base (± R$ 0,02) ->
+//     usa os VALORES personalizados (última leva o ajuste de centavos);
+//     senão usa só as DATAS e mantém a distribuição da forma.
+// maturityDate é enviado como T03:00:00.000Z (meia-noite no fuso de Brasília
+// — o mesmo formato que a CrediPay devolve nos repayments.dueDate).
+// ------------------------------------------------------------
+function montarInstallmentsComDatas(forma, valorBaseCents, parcelasCfg) {
+  var base = montarInstallments(forma, valorBaseCents);
+  var saidaPadrao = { installments: base.installments, datas: null, motivo: null,
+    chave: base.chave, cfg: base.cfg };
+  var cfg = (parcelasCfg || []).filter(function(p) {
+    return p && /^\d{4}-\d{2}-\d{2}$/.test(String(p.data || ''));
+  }).sort(function(a, b) {
+    return (parseInt(a.numero, 10) || 0) - (parseInt(b.numero, 10) || 0);
+  });
+  if (!cfg.length || cfg.length !== base.cfg.parcelas) return saidaPadrao;
+
+  // datas no passado/invalidas -> não personaliza (o boleto não pode nascer vencido)
+  var hoje = new Date(); hoje.setUTCHours(0, 0, 0, 0);
+  var datas = [];
+  for (var i = 0; i < cfg.length; i++) {
+    var d = new Date(String(cfg[i].data) + 'T12:00:00Z');
+    if (isNaN(d.getTime()) || d < hoje) {
+      saidaPadrao.motivo = 'data de vencimento no passado/inválida (' + cfg[i].data + ') — usando prazos da forma';
+      return saidaPadrao;
+    }
+    datas.push(String(cfg[i].data));
+  }
+
+  // valores configurados batem com o valor base? usa-os; senão só as datas
+  var somaCfg = 0, temValor = true;
+  for (var v = 0; v < cfg.length; v++) {
+    var val = Math.round((parseFloat(cfg[v].valor) || 0) * 100);
+    if (!(val > 0)) { temValor = false; break; }
+    somaCfg += val;
+  }
+  var installments = [];
+  if (temValor && Math.abs(somaCfg - valorBaseCents) <= 2) {
+    var acumulado = 0;
+    for (var j = 0; j < cfg.length; j++) {
+      var cents = Math.round((parseFloat(cfg[j].valor) || 0) * 100);
+      if (j === cfg.length - 1) cents = valorBaseCents - acumulado; // centavos na última
+      acumulado += cents;
+      installments.push({ maturityDate: datas[j] + 'T03:00:00.000Z', faceValueCents: cents });
+    }
+  } else {
+    for (var k = 0; k < base.installments.length; k++) {
+      installments.push({ maturityDate: datas[k] + 'T03:00:00.000Z', faceValueCents: base.installments[k].faceValueCents });
+    }
+  }
+  return { installments: installments, datas: datas, motivo: null,
+    valoresPersonalizados: temValor && Math.abs(somaCfg - valorBaseCents) <= 2,
+    chave: base.chave, cfg: base.cfg };
+}
+
+// ------------------------------------------------------------
 // HTML dos boletos (repayments) para a aba Credix da fatura
 // ------------------------------------------------------------
 function boletosHtml(order) {
@@ -477,6 +549,7 @@ module.exports = {
   cancelarPedido: cancelarPedido,
   buscarPedidos: buscarPedidos,
   montarInstallments: montarInstallments,
+  montarInstallmentsComDatas: montarInstallmentsComDatas,
   boletosHtml: boletosHtml,
   anexarBoletosPdf: anexarBoletosPdf,
   resumoPedido: resumoPedido,

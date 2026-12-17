@@ -37,7 +37,8 @@ function lerFatura(odooId) {
   return odooExec('account.move', 'search_read', [[['id', '=', odooId]]], {
     fields: ['name', 'move_type', 'state', 'amount_total', 'amount_residual',
       'partner_id', 'invoice_line_ids', 'x_studio_forma_de_pagamento',
-      'x_studio_nfe_status', 'x_studio_nfe_chave', 'x_studio_credix_order_id', 'x_studio_credix_cancelado'],
+      'x_studio_nfe_status', 'x_studio_nfe_chave', 'x_studio_credix_order_id', 'x_studio_credix_cancelado',
+      'invoice_date'],
     limit: 1,
   }).then(function(rows) {
     if (!rows || !rows.length) throw new Error('Fatura ' + odooId + ' não encontrada no Odoo');
@@ -280,8 +281,47 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     // limite/prazo do comprador (pré-requisito do POST /v2/orders) usa este valor
     var baseValor = (inv.amount_residual > 0.01 && inv.amount_residual < inv.amount_total - 0.01)
       ? inv.amount_residual : inv.amount_total;
-    var parcelas = credix.montarInstallments(forma, credix.centavos(baseValor));
+
+    // v1.2.79 — VENCIMENTOS PERSONALIZÁVEIS (demanda AJL 17/12/2026): os boletos
+    // CrediPay nascem hoje com emissão da NF + prazos da forma (termDays). A doc
+    // oficial (POST /v2/orders -> InstallmentsDto) aceita maturityDate por
+    // parcela — a MESMA fonte das parcelas editáveis do boleto Itaú
+    // (x_fatura.parcela, demanda 22/10/2026) passa a mandar nas datas.
+    // Contagem diferente da forma ou data inválida -> segue termDays (nada muda).
+    var parcelasCfg = null;
+    try {
+      var invCfg = await odooExec('account.move', 'read', [[inv.id]],
+        { fields: ['x_studio_parcela_ids'] });
+      var parcIds = (invCfg && invCfg[0] && invCfg[0].x_studio_parcela_ids) || [];
+      if (parcIds.length) {
+        var parcRecs = await odooExec('x_fatura.parcela', 'read', [parcIds],
+          { fields: ['x_numero', 'x_data', 'x_valor'] });
+        parcelasCfg = (parcRecs || []).map(function(p) {
+          return { numero: p.x_numero, data: String(p.x_data || '').slice(0, 10),
+            valor: parseFloat(p.x_valor) || 0 };
+        }).filter(function(p) { return p.data; });
+      }
+    } catch (eCfg) {
+      logger.warn('[CREDIX] parcelas configuradas não lidas (segue prazos da forma): ' + eCfg.message);
+      parcelasCfg = null;
+    }
+    var parcelas = credix.montarInstallmentsComDatas(forma, credix.centavos(baseValor), parcelasCfg);
+    // prazo efetivo p/ checagem do comprador: com datas personalizadas usa a
+    // diferença até a maior data (aprox. do que a CrediPay valida); senão os
+    // termDays da forma (como antes).
     var maiorTerm = Math.max.apply(null, parcelas.cfg.termDays);
+    if (parcelas.datas && parcelas.datas.length) {
+      var baseInv = String(inv.invoice_date || '');
+      if (/^\d{4}-\d{2}-\d{2}$/.test(baseInv)) {
+        var tBase = new Date(baseInv + 'T12:00:00Z').getTime();
+        var termDatas = 0;
+        for (var md = 0; md < parcelas.datas.length; md++) {
+          var tD = new Date(parcelas.datas[md] + 'T12:00:00Z').getTime();
+          termDatas = Math.max(termDatas, Math.round((tD - tBase) / 86400000));
+        }
+        if (termDatas > 0) maiorTerm = termDatas;
+      }
+    }
     // Pré-requisito do suporte: o POST /v2/orders reserva o limite — checar o
     // limite DISPONÍVEL e o prazo aprovado ANTES, para o 4XX nunca acontecer
     var bloqueio = checarComprador(buyer, credix.centavos(baseValor), maiorTerm);
@@ -322,7 +362,23 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
       processingMode: (config.credix && config.credix.processingMode) || 'DDF',
     };
 
-    var order = await credix.criarPedido(payload);
+    var order = null;
+    var fallbackDatas = null;
+    try {
+      order = await credix.criarPedido(payload);
+    } catch (e1) {
+      // v1.2.79 — fail-safe: se a CrediPay recusar o plano com maturityDate
+      // (esquema/limites de prazo), refaz com os termDays da forma — o fluxo
+      // de hoje NUNCA deixa de funcionar por causa da personalização.
+      var code1 = String(e1.credixCode || '');
+      var usouDatas = !!(parcelas.datas && parcelas.datas.length);
+      var relacionado = usouDatas && /INSTALLMENT|MATURITY|PAYMENT_TERM|AGGREGATE|VALIDATION/.test(code1);
+      if (!relacionado) throw e1;
+      logger.error('[CREDIX] datas personalizadas recusadas (' + code1 + ') — tentando prazos da forma: ' + e1.message);
+      payload.installments = credix.montarInstallments(forma, credix.centavos(baseValor)).installments;
+      order = await credix.criarPedido(payload);
+      fallbackDatas = { code: code1, motivo: e1.message };
+    }
     logger.info('[CREDIX] pedido criado fatura ' + odooId + ' -> ' + order.id + ' status ' + (order.displayStatus || order.status));
 
     // v1.2.60 — se o pedido JÁ nasceu confirmado (Accepted/WaitingForInvoice),
@@ -341,6 +397,23 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     var feesProc = ((order.invoices && order.invoices[0] && order.invoices[0].fees) || null);
     var extra = '<b>Parcelas:</b> ' + parcelas.cfg.parcelas
       + ' · Base dos boletos: R$ ' + baseValor.toFixed(2).replace('.', ',');
+    // v1.2.79 — mostra no chatter EXATAMENTE o que foi enviado à CrediPay
+    if (parcelas.datas && parcelas.datas.length) {
+      var datasFmt = [];
+      for (var vd = 0; vd < parcelas.installments.length; vd++) {
+        datasFmt.push((vd + 1) + '/' + parcelas.installments.length + ' — '
+          + moeda(parcelas.installments[vd].faceValueCents) + ' — '
+          + parcelas.datas[vd].split('-').reverse().join('/'));
+      }
+      extra += '<br/><b>Vencimentos personalizados enviados à CrediPay:</b> ' + datasFmt.join(' | ');
+    }
+    if (fallbackDatas) {
+      extra += '<br/><b style="color:#b45309">Datas personalizadas RECUSADAS pela CrediPay ('
+        + fallbackDatas.code + ') — pedido criado com os prazos padrão da forma. Motivo: ' + fallbackDatas.motivo + '</b>';
+    }
+    if (parcelas.motivo) {
+      extra += '<br/><i>Vencimentos da aba de parcelas ignorados: ' + parcelas.motivo + '</i>';
+    }
     if (captura && captura.acao === 'capturado') {
       extra += '<br/><b>NF-e ENVIADA à CrediPay</b> (capture — XML ' + captura.origem_xml + '). Boletos nascem após a validação (order.captured).';
     } else if (captura && captura.acao === 'erro') {
@@ -386,6 +459,9 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
       status_credipay: stFinal,
       status_odoo: credix.mapStatus(stFinal),
       taxa_efetiva: feesProc ? Math.round(feesProc.totalFee * 10000) / 100 : null,
+      vencimentos_personalizados: !!(parcelas.datas && parcelas.datas.length),
+      vencimentos: parcelas.datas || null,
+      fallback_datas: fallbackDatas || null,
       resumo: credix.resumoPedido(order, extra),
       boletos_html: credix.boletosHtml(order),
       mensagem_operacional: credix.mensagemOperacional(stFinal),
@@ -815,6 +891,63 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
   } catch (e) {
     logger.error('[CREDIX] consulta-limite ' + fmt + ': ' + e.message);
     return res.json({ success: false, message: msgErroCredix(e), credix_code: e.credixCode || null });
+  }
+});
+
+// ============================================================
+// POST /testar-vencimentos (v1.2.79) — DIAGNÓSTICO do esquema de
+// installments da CrediPay (maturityDate por parcela). Chamada SEGURA
+// por desenho: buyerTaxId = CNPJ do VENDEDOR (AJL), que nunca é
+// comprador registrado — a CrediPay NUNCA cria o pedido nem reserva
+// limite; a resposta revela se o payload de parcelas passou na validação:
+//   BUYER_NOT_FOUND_ERROR -> esquema ACEITO (a recusa é só de comprador);
+//   erro citando installment/maturity -> esquema RECUSADO (ler o código).
+// Guarda de segurança: se por acaso criar, cancela o pedido na sequência.
+// Body: { datas: ['2027-01-15','2027-02-15'], valores_cents?: [...], valor_total_cents?: 100000 }
+// ============================================================
+router.post('/testar-vencimentos', apiKeyAuth, async function(req, res) {
+  var body = req.body || {};
+  var datas = Array.isArray(body.datas) ? body.datas.map(function(d) { return String(d || '').trim(); }).filter(Boolean) : [];
+  if (!datas.length) {
+    return res.json({ success: false, message: 'Informe datas: {"datas": ["2027-01-15", "2027-02-15"]}' });
+  }
+  var total = parseInt(body.valor_total_cents, 10) || 100000; // R$ 1.000,00 default
+  var valores = (Array.isArray(body.valores_cents) && body.valores_cents.length === datas.length)
+    ? body.valores_cents.map(function(v) { return parseInt(v, 10) || 0; }) : null;
+  var seller = credix.soDigitos((config.credix && config.credix.sellerTaxId) || '22603750000190');
+  var installments = [];
+  var parcelaBase = Math.floor(total / datas.length);
+  for (var i = 0; i < datas.length; i++) {
+    var face = valores ? valores[i] : parcelaBase;
+    if (!valores && i === datas.length - 1) face = total - parcelaBase * (datas.length - 1);
+    installments.push({ maturityDate: datas[i] + 'T03:00:00.000Z', faceValueCents: face });
+  }
+  var payload = {
+    buyerTaxId: seller, // vendedor como comprador — nunca existe -> nada é criado
+    sellerTaxId: seller,
+    externalId: 'PROBE-VENC-' + Date.now(),
+    metadata: { teste: 'probe-maturityDate', integracao: 'AJL middleware (API-Odoo)' },
+    installments: installments,
+    items: [{ productId: 'TESTE', productName: 'Probe vencimentos', quantity: 1, unitPriceCents: total }],
+    contactInformation: { email: 'integracao@ajl.com.br', phone: '41999999999', name: 'Probe', lastName: 'Middleware' },
+    shippingLocation: { address1: 'Rua Teste', city: 'Curitiba', region: 'PR', postalCode: '80010000', country: 'Brazil' },
+    processingMode: (config.credix && config.credix.processingMode) || 'DDF',
+  };
+  try {
+    var order = await credix.criarPedido(payload);
+    var cancelado = null;
+    try { await credix.cancelarPedido(order.id); cancelado = true; } catch (eC) { cancelado = eC.message; }
+    return res.json({ success: true, observacao: 'ATENÇÃO: pedido teste FOI criado e cancelado na sequência',
+      order_id: order.id, cancelado: cancelado, installments_enviadas: installments });
+  } catch (e) {
+    var code = String(e.credixCode || '');
+    var aceito = (code === 'BUYER_NOT_FOUND_ERROR' || code.indexOf('BUYER') !== -1);
+    return res.json({ success: true, probe: 'recusado', credix_code: e.credixCode || null,
+      message: e.message, credix_context: e.credixContext || null,
+      installments_enviadas: installments,
+      conclusao: aceito
+        ? 'ESQUEMA ACEITO — o array com maturityDate passou na validação de parcelas (a recusa é só o comprador inexistente, esperada e segura)'
+        : 'Analise o credix_code: se citar INSTALLMENT/MATURITY/PAYMENT_TERM, o esquema de datas foi recusado pela CrediPay' });
   }
 });
 
