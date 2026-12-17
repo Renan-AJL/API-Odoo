@@ -294,14 +294,17 @@ async function atualizarLimitesParceiro(odooExec, taxId, motivo) {
     if (!mudou.length) {
       return { atualizado: true, mudou: 0, parceiros: ids, resumo: resumo, motivo: 'valores já conferem' };
     }
-    await odooExec('res.partner', 'write', [ids], {
+    // quirk Odoo 19 (mesmo padrão do credix-webhook.js tratarEventoLimite):
+    // res.partner tem automação (BaseAutomation) — o vals do write tem de ir
+    // POSICIONAL em args; por kwargs o wrapper queixa "missing vals"
+    await odooExec('res.partner', 'write', [ids, {
       x_credix_approved_limit: resumo.limite_aprovado,
       x_credix_available_limit: resumo.limite_disponivel,
       x_limite_disponivel_consulta: resumo.limite_disponivel,
       x_studio_limite_de_credito_consulta_cliente: resumo.limite_disponivel,
       x_credix_buyer_id: resumo.buyer_id,
       x_credix_eligible: resumo.elegivel && resumo.onboarded,
-    });
+    }]);
     for (var j = 0; j < mudou.length; j++) {
       await odooExec('res.partner', 'message_post', [[mudou[j].id]], {
         body: '<b>LIMITE CREDIPAY ATUALIZADO</b> (' + String(motivo || 'sincronização') + ')<br/>'

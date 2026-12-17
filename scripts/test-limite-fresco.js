@@ -44,7 +44,8 @@ function mockOdoo(cfg) {
     }
     if (model === 'res.partner' && method === 'write') {
       if (cfg.writeError) throw new Error('boom write');
-      eventos.writes.push({ ids: args[0], vals: kwargs });
+      // convenção Odoo real: write([[ids], vals]) — vals POSICIONAL (quirk BaseAutomation)
+      eventos.writes.push({ ids: args[0], vals: args[1], kwargs: kwargs });
       return true;
     }
     if (model === 'res.partner' && method === 'message_post') {
