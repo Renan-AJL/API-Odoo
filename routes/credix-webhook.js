@@ -284,6 +284,21 @@ router.post('/', async function(req, res) {
         message_type: 'comment', subtype_xmlid: 'mail.mt_note',
       });
     }
+    // v1.2.80 — LIMITE DISPONÍVEL do contato sempre fresco: eventos do pedido/
+    // boletos mudam o limite reservado na CrediPay e o res.partner precisa
+    // refletir (LUCOL: gravado 162.948 vs. real 160.068 após o 1º pedido).
+    // Idempotente (só grava quando muda); falha não derruba o evento (200).
+    try {
+      var taxIdWh = credix.soDigitos((order && order.buyer && order.buyer.taxId) || (data && data.buyerTaxId) || '');
+      if (taxIdWh.length === 14) {
+        var limWh = await credix.atualizarLimitesParceiro(odooExec, taxIdWh, 'webhook ' + tipo);
+        if (limWh && limWh.mudou) {
+          logger.info('[CREDIX-WH] limite parceiro atualizado (' + tipo + ')');
+        }
+      }
+    } catch (eLim) {
+      logger.error('[CREDIX-WH] atualizar limite do parceiro falhou (evento segue 200): ' + eLim.message);
+    }
     return res.json({ success: true });
   } catch (e) {
     logger.error('[CREDIX-WH] falhou processar ' + tipo + ': ' + e.message);

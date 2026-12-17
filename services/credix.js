@@ -246,6 +246,83 @@ function resumoComprador(buyer) {
 }
 
 // ------------------------------------------------------------
+// v1.2.80 — LIMITE DISPONÍVEL sempre fresco no CONTATO (demanda AJL
+// 18/12/2026 — COMERCIAL LUCOL LTDA: contato gravava disponível =
+// aprovado 162.948 mesmo após o 1º pedido reservar 2.880 → real 160.068).
+// CAUSA: o POST /v2/orders RESERVA o limite e o cancel/refund LIBERA,
+// mas só a Consulta/Atualizar Credix e os webhooks de análise gravavam
+// no res.partner — pedidos nunca refrescavam o disponível.
+// FONTE ÚNICA: GET /v2/buyers (availableCreditLimitAmountCents já reflete
+// pedidos/boletos). Grava os MESMOS campos da Consulta Credix
+// (x_credix_approved_limit / x_credix_available_limit /
+// x_limite_disponivel_consulta / x_studio_limite_de_credito_consulta_cliente)
+// e posta nota no chatter SOMENTE quando o valor muda (sem spam).
+// Regra v1.2.71 preservada: STAGING nunca grava. Erro nunca derruba o
+// chamador — devolve {atualizado:false, motivo}.
+// ------------------------------------------------------------
+function mascararCnpj(d) {
+  return String(d || '').replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/, '$1.$2.$3/$4-$5');
+}
+
+async function atualizarLimitesParceiro(odooExec, taxId, motivo) {
+  var digits = soDigitos(taxId);
+  if (digits.length !== 14) return { atualizado: false, motivo: 'CNPJ inválido' };
+  if (baseUrl().indexOf('pre.') !== -1) {
+    return { atualizado: false, motivo: 'STAGING — nada gravado (regra v1.2.71)' };
+  }
+  try {
+    var buyer = await buscarComprador(digits);
+    if (!buyer) return { atualizado: false, motivo: 'comprador não encontrado' };
+    var resumo = resumoComprador(buyer);
+    var variantes = [digits, mascararCnpj(digits)];
+    var parceiros = await odooExec('res.partner', 'search_read',
+      [[['vat', 'in', variantes]]],
+      { fields: ['id', 'name', 'x_credix_available_limit', 'x_credix_approved_limit'], limit: 5 });
+    if (!parceiros || !parceiros.length) {
+      return { atualizado: false, motivo: 'parceiro não encontrado no Odoo' };
+    }
+    var mudou = [];
+    var ids = [];
+    for (var i = 0; i < parceiros.length; i++) {
+      var p = parceiros[i];
+      ids.push(p.id);
+      if (Math.abs((p.x_credix_available_limit || 0) - resumo.limite_disponivel) > 0.005
+        || Math.abs((p.x_credix_approved_limit || 0) - resumo.limite_aprovado) > 0.005) {
+        mudou.push(p);
+      }
+    }
+    if (!mudou.length) {
+      return { atualizado: true, mudou: 0, parceiros: ids, resumo: resumo, motivo: 'valores já conferem' };
+    }
+    await odooExec('res.partner', 'write', [ids], {
+      x_credix_approved_limit: resumo.limite_aprovado,
+      x_credix_available_limit: resumo.limite_disponivel,
+      x_limite_disponivel_consulta: resumo.limite_disponivel,
+      x_studio_limite_de_credito_consulta_cliente: resumo.limite_disponivel,
+      x_credix_buyer_id: resumo.buyer_id,
+      x_credix_eligible: resumo.elegivel && resumo.onboarded,
+    });
+    for (var j = 0; j < mudou.length; j++) {
+      await odooExec('res.partner', 'message_post', [[mudou[j].id]], {
+        body: '<b>LIMITE CREDIPAY ATUALIZADO</b> (' + String(motivo || 'sincronização') + ')<br/>'
+          + 'Limite aprovado: <b>' + resumo.limite_aprovado.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + '</b>'
+          + ' · Disponível: <b>' + resumo.limite_disponivel.toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + '</b>'
+          + ' (antes: ' + (mudou[j].x_credix_available_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) + ')'
+          + ' · Prazo máx.: ' + resumo.prazo_dias + ' dias'
+          + '<br/><i>Fonte: limite oficial da CrediPay (GET /v2/buyers) — o disponível reflete os pedidos que reservam o limite.</i>',
+        message_type: 'comment', subtype_xmlid: 'mail.mt_note',
+      });
+    }
+    logger.info('[CREDIX] limite parceiro ' + digits + ' atualizado (' + motivo + '): aprovado '
+      + resumo.limite_aprovado + ' / disponível ' + resumo.limite_disponivel + ' — ' + mudou.length + ' contato(s)');
+    return { atualizado: true, mudou: mudou.length, parceiros: ids, resumo: resumo };
+  } catch (e) {
+    logger.error('[CREDIX] atualizarLimitesParceiro ' + digits + ': ' + e.message);
+    return { atualizado: false, motivo: e.message };
+  }
+}
+
+// ------------------------------------------------------------
 // Parcelas: distribui o valor da fatura conforme a forma
 // ------------------------------------------------------------
 function montarInstallments(forma, valorBaseCents) {
@@ -542,6 +619,7 @@ module.exports = {
   solicitarAnaliseCredito: solicitarAnaliseCredito,
   consultarAnaliseCredito: consultarAnaliseCredito,
   resumoComprador: resumoComprador,
+  atualizarLimitesParceiro: atualizarLimitesParceiro,
   criarPedido: criarPedido,
   obterPedido: obterPedido,
   capturarPedido: capturarPedido,

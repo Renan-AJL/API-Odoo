@@ -453,6 +453,19 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     } catch (eAn) {
       logger.error('[CREDIX] anexar PDFs boletos fatura ' + odooId + ': ' + eAn.message);
     }
+    // v1.2.80 — LIMITE DISPONÍVEL fresco no contato: o POST /v2/orders RESERVA
+    // o limite na CrediPay e nada atualizava o parceiro (LUCOL 18/12/2026:
+    // gravado 162.948 = aprovado, real 160.068 após o 1º pedido reservar 2.880).
+    // Falha aqui nunca derruba a emissão (helper já engole erro internamente).
+    try {
+      var limProc = await credix.atualizarLimitesParceiro(odooExec, buyerTaxId,
+        'criação do pedido CrediPay ' + order.id);
+      if (limProc && limProc.mudou) {
+        logger.info('[CREDIX] limite parceiro atualizado (fatura ' + odooId + '): ' + JSON.stringify(limProc.resumo || {}));
+      }
+    } catch (eLim) {
+      logger.error('[CREDIX] atualizar limite parceiro (processar) fatura ' + odooId + ': ' + eLim.message);
+    }
     return res.json({
       success: true,
       order_id: order.id,
@@ -513,6 +526,19 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
       }]);
     } catch (eReg) {
       logger.error('[CREDIX] registrar cancelamento fatura ' + odooId + ': ' + eReg.message);
+    }
+    // v1.2.80 — cancelamento/reembolso LIBERA o limite reservado: refresca
+    // o limite disponível do contato (mesma fonte da Consulta Credix).
+    try {
+      var parcCan = await odooExec('res.partner', 'read', [[inv.partner_id[0]]], { fields: ['vat'] });
+      var limCan = await credix.atualizarLimitesParceiro(odooExec,
+        (parcCan && parcCan[0] && parcCan[0].vat) || '',
+        (acaoUsada === 'reembolso' ? 'reembolso do pedido ' : 'cancelamento do pedido ') + orderId);
+      if (limCan && limCan.mudou) {
+        logger.info('[CREDIX] limite parceiro atualizado após ' + acaoUsada + ' (fatura ' + odooId + ')');
+      }
+    } catch (eLim) {
+      logger.error('[CREDIX] atualizar limite após ' + acaoUsada + ' fatura ' + odooId + ': ' + eLim.message);
     }
     return res.json({
       success: true,
@@ -627,6 +653,23 @@ router.get('/status/:odooId', apiKeyAuth, async function(req, res) {
       }
     } catch (eAn) {
       logger.error('[CREDIX] anexar PDFs via /status fatura ' + odooId + ' (segue resposta): ' + eAn.message);
+    }
+    // v1.2.80 — auto-cura do LIMITE DISPONÍVEL no contato a cada varredura de
+    // 30 min: a reserva/liberação acontece na CrediPay (pedido/cancel/refund e
+    // pagamento dos boletos) e o parceiro precisa refletir sem clique humano
+    // (LUCOL: disponível gravado desatualizado após o 1º pedido).
+    try {
+      if (inv.partner_id && inv.partner_id[0]) {
+        var parcSt = await odooExec('res.partner', 'read', [[inv.partner_id[0]]], { fields: ['vat'] });
+        var limSt = await credix.atualizarLimitesParceiro(odooExec,
+          (parcSt && parcSt[0] && parcSt[0].vat) || '',
+          'sincronização automática (cron CrediX)');
+        if (limSt && limSt.mudou) {
+          logger.info('[CREDIX] limite parceiro atualizado via /status fatura ' + odooId);
+        }
+      }
+    } catch (eLim) {
+      logger.error('[CREDIX] atualizar limite via /status fatura ' + odooId + ' (segue resposta): ' + eLim.message);
     }
     return res.json({
       success: true,
@@ -880,6 +923,14 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
       saida.frozen = resumo.frozen;
       saida.buyer_id = resumo.buyer_id;
       saida.nome = resumo.nome;
+    }
+    // v1.2.80 — comprador existe = limites frescos na mão: grava no contato
+    // aqui também (antes só os botões do Odoo gravavam; chamada direta ficava
+    // sem gravar e o parceiro podia seguir com valor velho). O helper já aplica
+    // a regra v1.2.71 (STAGING nunca grava) e só escreve quando muda.
+    if (buyer && resumo) {
+      saida.limite_parceiro = await credix.atualizarLimitesParceiro(odooExec, taxId,
+        (refresh ? 'atualização' : 'consulta') + ' CrediX no contato');
     }
     if (resultado === 'bloqueado') {
       saida.mensagem = 'Cliente CADASTRADO na CrediPay, porém com cadastro BLOQUEADO (frozen) — resolva com o gerente da conta antes de emitir boletos.';
