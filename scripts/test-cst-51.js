@@ -94,8 +94,8 @@ ls = [{ cst_icms: '00' }];
 chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '21. campo vazio ignorado');
 
 // 7. XML: ordem do grupo ICMS51 (Unimake Order=4) + pRedBC + trio + vICMSDeferred
-const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vicmsdeferred: '291.55', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMSDeferred>291.55</vICMSDeferred><cBenefRBC>PR830001</cBenefRBC></ICMS51>') >= 0, '22. XML parcial: cBenefRBC no FIM do grupo (225 de 21h25/21h31: após vBC o XSD espera pICMS)');
+const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vicmsdeferred: '291.55', vbcfcp: '0.00', pfcp: '0.00', vfcp: '0.00', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vBCFCP>0.00</vBCFCP><pFCP>0.00</pFCP><vFCP>0.00</vFCP><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMSDeferred>291.55</vICMSDeferred><cBenefRBC>PR830001</cBenefRBC></ICMS51>') >= 0, '22. XML parcial: trio FCP após vICMS (225 de 21h44 apontou vBCFCP) + trio diferimento + cBenefRBC no fim');
 const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', cbenef_rbc: 'PR830005', price_subtotal: '4165.20' }, '1', null, null);
 chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST><cBenefRBC>PR830005</cBenefRBC></ICMS51>') >= 0, '23. XML total: bloco mínimo + cBenefRBC (env)');
 const xmlTotalSimples = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);

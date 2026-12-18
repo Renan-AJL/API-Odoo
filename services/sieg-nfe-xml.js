@@ -228,12 +228,11 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
         const pd = line.pdif ? `<pDif>${num(line.pdif)}</pDif>` : '';
         const vd = line.vicmsdif ? `<vICMSDif>${num(line.vicmsdif)}</vICMSDif>` : '';
         const vdef = line.vicmsdeferred ? `<vICMSDeferred>${num(line.vicmsdeferred)}</vICMSDeferred>` : '';
-        // v1.2.92: cBenefRBC no FIM do grupo — os 225 de 21h25/21h31 (col 2056) provaram
-        // que após vBC o XSD espera pICMS (cBenefRBC ali = inválido). Estrutura:
-        // orig, CST, modBC, vBC, pICMS, vICMS, vICMSOp, pDif, vICMSDif, vICMSDeferred, cBenefRBC.
-        // NOTA: os runs de 20h53/21h08 rodaram na instância antiga (rolling deploy) —
-        // o trio só foi de fato transmitido a partir da v1.2.90.
-        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${op}${pd}${vd}${vdef}${cbr}</ICMS51></ICMS>`;
+        // v1.2.93: trio FCP entre vICMS e vICMSOp (o 225 de 21h44 apontou vBCFCP
+        // após vICMS). Ordem tentada: orig, CST, modBC, vBC, pICMS, vICMS,
+        // vBCFCP, pFCP, vFCP, vICMSOp, pDif, vICMSDif, vICMSDeferred, cBenefRBC.
+        const fcp = line.vbcfcp != null ? `<vBCFCP>${num(line.vbcfcp)}</vBCFCP><pFCP>${num(line.pfcp)}</pFCP><vFCP>${num(line.vfcp)}</vFCP>` : '';
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${fcp}${op}${pd}${vd}${vdef}${cbr}</ICMS51></ICMS>`;
       } else {
         icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
       }

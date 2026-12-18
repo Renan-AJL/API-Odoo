@@ -3426,7 +3426,7 @@ async function safeUpdateError(client, db, uid, pwd, moveId, tipo, errMsg) {
     await writeStatusSafe(client, db, uid, pwd, moveId, tipo, vals);
     await executeKw(client, db, uid, pwd, 'mail.message', 'create', [{
       model: 'account.move', res_id: moveId,
-      body: '<b>Erro na Emissao de ' + (tipo === 'nfe' ? 'NF-e' : 'NFS-e') + '</b><br/>' + errMsg.substring(0, 500),
+      body: '<b>Erro na Emissao de ' + (tipo === 'nfe' ? 'NF-e' : 'NFS-e') + '</b><br/>' + errMsg.substring(0, 1500),
       message_type: 'comment',
     }]);
   } catch (e) { console.error('[SIEG-EMIT] Falha ao registrar erro:', e.message); }
