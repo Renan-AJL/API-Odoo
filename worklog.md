@@ -694,3 +694,17 @@ Work Log:
 Stage Summary:
 - Modificado: services/cst-icms-manual.js, services/sieg-nfe-xml.js, scripts/test-cst-51.js, server.js + routes/health.js (1.2.97)
 - Estado esperado das regras: 930 OK (prod/cBenef), 929 pendente de reteste com pRedBC; numeração segue nNF 75678
+
+---
+Task ID: 7
+Agent: main
+Task: v1.2.98 — CST 51: regra 874 rejeita campos de FCP zerados dentro do ICMS51 — omitir quando não há FCP
+
+Work Log:
+- Emissão v1.2.97 às 23:08: PASSOU na 930 e na 929 (pRedBC=0.00 resolveu — sequência de regras em produção: schema→930→929 ok) e voltou 874 "Percentual de FCP invalido" [nItem:1] — o quarteto vBCFCP/pFCP/vFCP/pFCPDif/vFCPDif=0.00 dentro do ICMS51 não é aceito pela SEFAZ-PR
+- Os 225 de 21h44/21h51/22h38 eram erros de ORDEM (elemento fora da sequência), não prova de campo obrigatório; o leiaute vigente tem os campos de FCP OPCIONAIS no ICMS51 (a proposta do consultor sem FCP valida no lxml)
+- Fix: cst-icms-manual.js não grava mais campos de FCP zerados; sieg-nfe-xml.js só emite o bloco FCP quando há FCP real (vbcfcp/pfcp/pfcpdif > 0); testes 8b/22/22b atualizados + 22c novo (FCP real continua emitindo) = 27 OK; blocos reais 4/4 PASS no XSD SVRS; server+health bumpados 1.2.98-credix-cst51-sem-fcp-zero (regra dourada)
+
+Stage Summary:
+- Modificado: services/cst-icms-manual.js, services/sieg-nfe-xml.js, scripts/test-cst-51.js, server.js + routes/health.js (1.2.98)
+- Estado das regras em produção: schema OK (v1.2.95+), 930 OK (v1.2.96), 929 OK (v1.2.97), 874 = pendente de reteste sem FCP zerado

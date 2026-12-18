@@ -103,11 +103,13 @@ function aplicarCst51(linesData, uf) {
     ld.vicmsop = op.toFixed(2);
     ld.pdif = pdif.toFixed(2);
     ld.vicmsdif = dif.toFixed(2);
-    ld.vbcfcp = '0.00';                           // quarteto FCP OBRIGATÓRIO no ICMS51
-    ld.pfcp = '0.00';                             // do leiaute vigente (225 de 21h44 = vBCFCP;
-    ld.vfcp = '0.00';                             // 225 de 21h51 = pFCPDif; vFCPDif obrigatório
-    ld.pfcpdif = '0.00';                          // no XSD — tudo 0.00 quando não há FCP)
-    ld.vfcpdif = '0.00';
+    // v1.2.98: NÃO forçar campos de FCP zerados — a regra 874 da SEFAZ-PR
+    // ("Percentual de FCP invalido") rejeitou a NF 75678 às 23h08 com
+    // vBCFCP/pFCP/vFCP/pFCPDif/vFCPDif=0.00 dentro do ICMS51. Os campos de FCP
+    // são OPCIONAIS no leiaute vigente (a análise do consultor sem FCP valida
+    // no XSD) e os 225 de 21h44/21h51/22h38 eram erros de ORDEM, não de campo
+    // obrigatório. Só sobrescrever se a linha realmente tiver FCP — aqui não
+    // tocamos em nada que já venha preenchido com valores reais.
     ld.vicms = round2(op - dif).toFixed(2);       // vICMS    (regra 353: Op - Dif)
     ld.difal = 0;
     if (cBenef) {

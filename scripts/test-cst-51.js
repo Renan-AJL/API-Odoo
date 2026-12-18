@@ -45,7 +45,7 @@ chk(ls.every((l) => l.picms === '19.00'), '5. pICMS nominal 19.00 em todas');
 chk(ls.every((l) => l.cbenef_rbc === 'PR830001'), '6. cBenefRBC PR830001 em todas (dentro do grupo ICMS51)');
 chk(ls.every((l) => l.cbenef === 'PR830001'), '7. prod/cBenef TAMBÉM é enviado p/ 51 (regra 930 SEFAZ-PR verifica prod/cBenef — 930 2x em 22h38 com só cBenefRBC)');
 chk(ls[0].vicmsop === '791.39' && ls[0].vicmsdif === '291.55' && ls[0].vicms === '499.84', '8. linha 1: Op 791.39, Dif 291.55, vICMS 499.84 (780/781/353)');
-chk(ls[0].predbc === '0.00' && ls[0].vicmsdeferred === undefined && ls[0].vfcpdif === '0.00', '8b. pRedBC=0.00 presente (regra 929 exige conjunto completo — 929 de 22h47 sem ele) + SEM vICMSDeferred + vFCPDif presente');
+chk(ls[0].predbc === '0.00' && ls[0].vicmsdeferred === undefined && !('vbcfcp' in ls[0]), '8b. pRedBC=0.00 presente (conjunto completo da 929) + SEM vICMSDeferred + SEM campos de FCP forçados (regra 874 rejeitou FCP zerado em 23h08)');
 chk(ls[1].vicms === '241.81' && ls[2].vicms === '105.77' && ls[3].vicms === '1281.57', '9. linhas 2-4: Op−Dif por item');
 const soma = ls.reduce((s, l) => s + parseFloat(l.vicms), 0);
 chk(Math.round(soma * 100) / 100 === 2128.99, '10. ICMSTot.vICMS = 2128.99 (carga efetiva 12.0000% — art. 28 alínea a)');
@@ -98,8 +98,10 @@ chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '21. campo vazio ignorado');
 
 // 7. XML: ordem do grupo ICMS51 no XSD VIGENTE (SVRS — v1.2.95, validado lxml)
 const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', predbc: '0.00', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vbcfcp: '0.00', pfcp: '0.00', vfcp: '0.00', pfcpdif: '0.00', vfcpdif: '0.00', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><pRedBC>0.00</pRedBC><cBenefRBC>PR830001</cBenefRBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMS>499.84</vICMS><vBCFCP>0.00</vBCFCP><pFCP>0.00</pFCP><vFCP>0.00</vFCP><pFCPDif>0.00</pFCPDif><vFCPDif>0.00</vFCPDif></ICMS51>') >= 0, '22. XML parcial: pRedBC após modBC, trio ENTRE pICMS e vICMS, cBenefRBC antes de vBC, quarteto FCP com vFCPDif');
-chk(String(xmlParcial).indexOf('vICMSDeferred') < 0, '22b. SEM vICMSDeferred (não existe no leiaute vigente)');
+chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><pRedBC>0.00</pRedBC><cBenefRBC>PR830001</cBenefRBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMS>499.84</vICMS></ICMS51>') >= 0, '22. XML parcial: pRedBC após modBC, trio ENTRE pICMS e vICMS, cBenefRBC antes de vBC, SEM FCP zerado (874 de 23h08)');
+chk(String(xmlParcial).indexOf('vICMSDeferred') < 0 && String(xmlParcial).indexOf('vBCFCP') < 0, '22b. SEM vICMSDeferred e SEM campos de FCP (874 de 23h08; opcional no leiaute)');
+const xmlComFcp = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '100.00', predbc: '0.00', picms: '19.00', vicms: '8.10', vicmsop: '19.00', pdif: '36.84', vicmsdif: '7.00', vbcfcp: '100.00', pfcp: '2.00', vfcp: '2.00', pfcpdif: '36.84', vfcpdif: '0.74', cbenef_rbc: 'PR830001', price_subtotal: '100.00' }, '1', null, null);
+chk(String(xmlComFcp).indexOf('<vBCFCP>100.00</vBCFCP><pFCP>2.00</pFCP><vFCP>2.00</vFCP><pFCPDif>36.84</pFCPDif><vFCPDif>0.74</vFCPDif>') >= 0, '22c. FCP real: campos emitidos normalmente');
 const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', cbenef_rbc: 'PR830005', price_subtotal: '4165.20' }, '1', null, null);
 chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST><cBenefRBC>PR830005</cBenefRBC></ICMS51>') >= 0, '23. XML total: bloco mínimo + cBenefRBC (env)');
 const xmlTotalSimples = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);
