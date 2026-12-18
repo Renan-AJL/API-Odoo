@@ -802,6 +802,7 @@ function respostaEscopoBloqueado(saida, fmt) {
   saida.resultado = 'nao_cadastrado';
   saida.status_credipay = 'escopo_analise_bloqueado';
   saida.escopo_analise_bloqueado = true;
+  saida.request_id = null; // v1.2.85: limpa id morto/staging guardado no contato
   saida.mensagem = '<b>ANÁLISE DE CRÉDITO VIA API INDISPONÍVEL</b> — o escopo de análise ainda não está habilitado na conta CrediPay da AJL (pendência em aberto com o suporte CrediPay).<br/>'
     + 'O comprador <b>' + fmt + '</b> não está cadastrado na CrediPay <b>PRODUÇÃO</b>.<br/>'
     + '<b>O que fazer:</b><br/>'
@@ -897,6 +898,21 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
           if (eErroEscopoAnalise(eAnalise)) {
             logger.info('[CREDIX] consulta-limite ' + fmt + ' -> escopo de análise bloqueado (403) na consulta da análise — resposta operacional');
             return res.json(respostaEscopoBloqueado(saida, fmt));
+          }
+          // v1.2.85: request_id que não existe NESTE ambiente (ex.: id de
+          // staging guardado no contato antes da troca de chave) -> resposta
+          // operacional em vez de erro 404 confuso: o botão Consulta reenvia.
+          var st404 = String(eAnalise.httpStatus || '');
+          if (st404 === '404' || /not found/i.test(String(eAnalise.message || ''))) {
+            logger.info('[CREDIX] consulta-limite ' + fmt + ' -> análise ' + requestId + ' inexistente neste ambiente — resposta operacional');
+            saida.resultado = 'nao_cadastrado';
+            saida.status_credipay = 'analise_inexistente';
+            saida.request_id = null;
+            saida.analise_inexistente = true;
+            saida.mensagem = 'A análise armazenada neste contato (ID ' + requestId + ') NÃO EXISTE na CrediPay '
+              + saida.ambiente + ' — ela nasceu em outro ambiente (antes da troca para produção).<br/>'
+              + '<b>Clique CONSULTA CREDIX</b> para reenviar a solicitação e depois <b>ATUALIZAR CREDOX</b> (1–2 min) para trazer o resultado.';
+            return res.json(saida);
           }
           throw eAnalise;
         }
