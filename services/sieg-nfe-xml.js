@@ -232,7 +232,8 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
         // após vICMS). Ordem tentada: orig, CST, modBC, vBC, pICMS, vICMS,
         // vBCFCP, pFCP, vFCP, vICMSOp, pDif, vICMSDif, vICMSDeferred, cBenefRBC.
         const fcp = line.vbcfcp != null ? `<vBCFCP>${num(line.vbcfcp)}</vBCFCP><pFCP>${num(line.pfcp)}</pFCP><vFCP>${num(line.vfcp)}</vFCP>` : '';
-        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${fcp}${op}${pd}${vd}${vdef}${cbr}</ICMS51></ICMS>`;
+        const pfd = line.pfcpdif != null ? `<pFCPDif>${num(line.pfcpdif)}</pFCPDif>` : '';
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${fcp}${pfd}${op}${pd}${vd}${vdef}${cbr}</ICMS51></ICMS>`;
       } else {
         icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
       }

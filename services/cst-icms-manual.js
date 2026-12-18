@@ -86,6 +86,8 @@ function aplicarCst51(linesData, uf) {
     ld.vbcfcp = '0.00';                           // trio FCP presente no ICMS51 (225 de 21h44:
     ld.pfcp = '0.00';                             // após vICMS o XSD espera vBCFCP)
     ld.vfcp = '0.00';
+    ld.pfcpdif = '0.00';                          // pFCPDif obrigatório após vFCP (225 de
+                                                  // 21h51 — NT 2020.005, diferimento do FCP)
     ld.vicms = round2(op - dif).toFixed(2);       // vICMS    (regra 353: Op - Dif)
     ld.difal = 0;
     if (cBenef) {
