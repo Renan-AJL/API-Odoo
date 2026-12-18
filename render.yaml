@@ -67,16 +67,21 @@ services:
       - key: ODOO_API_KEY
         sync: false
       # --- CrediPay / Credix (boletos BolePix) ---
-      # v1.2.71 (16/12/2026): chave atual segue de STAGING (só api.pre.credix.finance).
-      # O Odoo SÓ grava limites/status de comprador quando a resposta vem de
-      # PRODUÇÃO (o middleware declara "ambiente" na resposta da consulta).
-      # Quando a CrediPay LIBERAR a chave de produção: atualizar CREDIX_API_KEY
-      # no dashboard do Render e trocar a URL abaixo para https://api.credix.finance
-      # (ou remover esta linha — o default do código já é produção).
+      # v1.2.84 (18/12/2026): CHAVE DE PRODUÇÃO LIBERADA pela CrediPay
+      # ("nova chave para cadastro e consulta"). O dashboard do Render já tem
+      # a chave nova em CREDIX_API_KEY (sync: false = nunca vem do repo).
+      # Estado validado no dia: GET /v2/buyers em PRODUÇÃO OK (consulta e
+      # Atualizar Credix funcionam); POST /v2/credit-limit/request (cadastro/
+      # análise via API) CONTINUA 403 "You cannot consume this service" —
+      # escopo do risk engine pendente na CrediPay; enquanto isso, CNPJs
+      # NOVOS entram pelo PORTAL DE PRODUÇÃO (credipay.credix.finance) e o
+      # ATUALIZAR CREDOX traz os limites.
+      # CREDIX_BASE_URL agora = produção (default do código). NUNCA voltar
+      # para api.pre.credix.finance: o Odoo não grava nada de staging.
       - key: CREDIX_API_KEY
         sync: false
       - key: CREDIX_BASE_URL
-        value: "https://api.pre.credix.finance"
+        value: "https://api.credix.finance"
       - key: CREDIX_SELLER_TAXID
         value: "22603750000190"
       - key: CREDIX_PROCESSING_MODE
