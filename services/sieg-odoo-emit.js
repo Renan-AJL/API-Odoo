@@ -31,7 +31,7 @@ var { IeService } = require('./ie.service');
 var ibgeMunicipios = require('./ibge-municipios');
 var { agendarBoletosAutomaticos, executarBoletosAutomaticos } = require('./boleto-auto');
 var { carregarCertificadoPorCnpj, certificadoParaEmitente } = require('./nfe-cert');
-var { aplicarCstIcmsManualLinhas, CSTS_SEM_DESTAQUE } = require('./cst-icms-manual');
+var { aplicarCstIcmsManualLinhas, CSTS_SEM_DESTAQUE, CSTS_MANUAIS } = require('./cst-icms-manual');
 var { aplicarStManualLinhas } = require('./st-icms-manual');
 var _ieService = new IeService();
 
@@ -1395,16 +1395,16 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
     var mvCst = await executeKw(client, db, uid, pwd, 'account.move', 'read', [[moveId], ['x_studio_cst_icms']]);
     var cstManualVal = (mvCst && mvCst[0] && mvCst[0].x_studio_cst_icms) || '';
     var cstNorm = String(cstManualVal || '').replace(/\D/g, '');
-    if (CSTS_SEM_DESTAQUE.indexOf(cstNorm) >= 0) {
+    if (CSTS_MANUAIS.indexOf(cstNorm) >= 0) {
       var nLinhaCst = aplicarCstIcmsManualLinhas(linesData, cstManualVal, (company && company.state) || 'PR');
       if (nLinhaCst) {
-        console.log('[SIEG-EMIT] CST ICMS MANUAL ' + cstNorm + ' aplicado em ' + nLinhaCst + ' linha(s): vBC/vICMS 0'
+        console.log('[SIEG-EMIT] CST ICMS MANUAL ' + cstNorm + ' aplicado em ' + nLinhaCst + ' linha(s)'
           + (cstNorm === '51'
-              ? ' (diferimento — cBenef só com NFE_CBENEF_DIFERIMENTO definido)'
-              : (String((company && company.state) || 'PR').toUpperCase() === 'PR' ? ' + cBenef (rejeição 930)' : '')));
+              ? ' (diferimento PARCIAL art. 28 — ICMS destacado + cBenef PR830001)'
+              : ': vBC/vICMS 0' + (String((company && company.state) || 'PR').toUpperCase() === 'PR' ? ' + cBenef (rejeição 930)' : '')));
       }
     } else if (cstNorm) {
-      console.log('[SIEG-EMIT] CST ICMS manual "' + cstManualVal + '" fora de ' + JSON.stringify(CSTS_SEM_DESTAQUE) + ' — ignorado (fluxo automático)');
+      console.log('[SIEG-EMIT] CST ICMS manual "' + cstManualVal + '" fora de ' + JSON.stringify(CSTS_MANUAIS) + ' — ignorado (fluxo automático)');
     }
   } catch (eCstMan) {
     console.log('[SIEG-EMIT] Campo CST ICMS manual não lido (segue automático): ' + eCstMan.message);
@@ -1425,7 +1425,7 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
     ]]);
     var stVal = String((mvSt && mvSt[0] && mvSt[0].x_studio_st_icms) || '').replace(/\D/g, '');
     if (stVal === '10') {
-      var cstSemDest = CSTS_SEM_DESTAQUE.indexOf(String(cstManualVal || '').replace(/\D/g, '')) >= 0;
+      var cstSemDest = CSTS_MANUAIS.indexOf(String(cstManualVal || '').replace(/\D/g, '')) >= 0;
       if (cstSemDest) {
         throw new Error('Fatura com CST manual ' + cstManualVal + ' (sem destaque) E campo ST ativado — são excludentes. Escolha um dos dois.');
       }

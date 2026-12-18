@@ -212,7 +212,16 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
       // CST 10 SEM dados de ST = XML invalido (XSD exige vBCST/vICMSST) — aborta
       // com mensagem de negocio em vez de mandar rejeicao 225 para a SEFAZ.
       throw new Error('Item com CST 10 (ST) sem dados de ST (vBCST/vICMSST). Ative o campo ST da fatura com MVA ST (%) e Alíq. ICMS ST (%) preenchidos, ou use CST 00.');
-    } else if (['40','41','50','51'].includes(cstNum)) {
+    } else if (cstNum === '51') {
+      // v1.2.88 (art. 28 Anexo VIII — diferimento PARCIAL): quando a linha traz
+      // ICMS a destacar (pICMS/vICMS > 0), o grupo ICMS51 sai COMPLETO — ordem do
+      // XSD: orig, CST, modBC, vBC, (pRedBC), pICMS, vICMS. Modo total (valores
+      // zerados) = bloco mínimo orig+CST (v1.2.87).
+      const temIcms51 = parseFloat(pICMS) > 0;
+      icmsBlock = temIcms51
+        ? `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS></ICMS51></ICMS>`
+        : `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST></ICMS51></ICMS>`;
+    } else if (['40','41','50'].includes(cstNum)) {
       icmsBlock = `<ICMS><${tag}><orig>${orig}</orig><CST>${cstIcms}</CST></${tag}></ICMS>`;
     } else {
       icmsBlock = `<ICMS><${tag}><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '0'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS></${tag}></ICMS>`;
@@ -1171,4 +1180,4 @@ function calcAccessKey(cUF, dhEmi, cnpj, mod, serie, nNF, tpEmis, cNF) {
   return key + String(cDV);
 }
 
-module.exports = { gerarXmlNFe };
+module.exports = { gerarXmlNFe, xmlImpostoItem };
