@@ -213,14 +213,24 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
       // com mensagem de negocio em vez de mandar rejeicao 225 para a SEFAZ.
       throw new Error('Item com CST 10 (ST) sem dados de ST (vBCST/vICMSST). Ative o campo ST da fatura com MVA ST (%) e Alíq. ICMS ST (%) preenchidos, ou use CST 00.');
     } else if (cstNum === '51') {
-      // v1.2.88 (art. 28 Anexo VIII — diferimento PARCIAL): quando a linha traz
-      // ICMS a destacar (pICMS/vICMS > 0), o grupo ICMS51 sai COMPLETO — ordem do
-      // XSD: orig, CST, modBC, vBC, (pRedBC), pICMS, vICMS. Modo total (valores
-      // zerados) = bloco mínimo orig+CST (v1.2.87).
+      // v1.2.89 (art. 28 Anexo VIII — diferimento PARCIAL): quando a linha traz
+      // ICMS a destacar, o grupo ICMS51 sai COMPLETO com o trio do diferimento
+      // (vICMSOp/pDif/vICMSDif — NT 2020.005; regra 929 exige quando vICMS>0) e
+      // cBenefRBC DENTRO do grupo (prod/<cBenef>, posição Sieg dos 40/41/50, NÃO
+      // chega ao ICMS51 — NF 75676 voltou 930 em 18/12 com ele presente).
+      // Ordem do XSD (Unimake Order=4): orig, CST, modBC, vBC, cBenefRBC,
+      // (pRedBC), pICMS, vICMS, vICMSOp, pDif, vICMSDif. Modo total (valores
+      // zerados) = bloco mínimo orig+CST (+cBenefRBC se houver via env).
       const temIcms51 = parseFloat(pICMS) > 0;
-      icmsBlock = temIcms51
-        ? `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS></ICMS51></ICMS>`
-        : `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST></ICMS51></ICMS>`;
+      const cbr = line.cbenef_rbc ? `<cBenefRBC>${esc(String(line.cbenef_rbc))}</cBenefRBC>` : '';
+      if (temIcms51) {
+        const op = line.vicmsop ? `<vICMSOp>${num(line.vicmsop)}</vICMSOp>` : '';
+        const pd = line.pdif ? `<pDif>${num(line.pdif)}</pDif>` : '';
+        const vd = line.vicmsdif ? `<vICMSDif>${num(line.vicmsdif)}</vICMSDif>` : '';
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC>${cbr}<pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${op}${pd}${vd}</ICMS51></ICMS>`;
+      } else {
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
+      }
     } else if (['40','41','50'].includes(cstNum)) {
       icmsBlock = `<ICMS><${tag}><orig>${orig}</orig><CST>${cstIcms}</CST></${tag}></ICMS>`;
     } else {

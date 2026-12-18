@@ -1,14 +1,15 @@
 /**
- * TESTE CST 51 DIFERIMENTO PARCIAL (v1.2.88) — demanda fatura FRISIA 11646/75676.
- * Regras (art. 28 Anexo VIII RICMS-PR, desde 13/03/2023):
- *   - CST 51 sai COM destaque: BC = valor do item, alíquota efetiva 12%
- *     (mantém a do fluxo automático p/ parceiro com IE; env NFE_CST51_PARCIAL_ALIQ),
- *     vICMS = BC × alíq. por linha (consistência 798/799) + cBenef PR830001
- *     (env NFE_CBENEF_DIFERIMENTO sobrepõe) — sem código = rejeição 930;
- *     código de outra família = rejeição 928.
- *   - env NFE_CST51_MODO='total' = comportamento v1.2.87 (sem destaque, sem cBenef).
- *   - 40/41/50: sem destaque + PR800044 (regressão v1.2.26).
- *   - XML: ICMS51 completo quando pICMS>0; mínimo quando total.
+ * TESTE CST 51 DIFERIMENTO PARCIAL (v1.2.89) — demanda fatura FRISIA 11646/75676.
+ * Codificação canônica (art. 28 Anexo VIII RICMS-PR + NT 2020.005):
+ *   - pICMS NOMINAL 19% (env NFE_CST51_NOMINAL), vICMSOp = BC×pICMS (780),
+ *     pDif 36.84 (env NFE_CST51_PDIF), vICMSDif = Op×pDif (781),
+ *     vICMS = Op − Dif (353) => carga efetiva ≈ 12% destacada;
+ *   - cBenefRBC PR830001 DENTRO do grupo ICMS51 (prod/cBenef não chega ao ICMS51
+ *     — NF 75676: 930 com ele presente; 929 sem o trio);
+ *   - env NFE_CST51_MODO='total' = v1.2.87 (sem destaque, cBenef só via env);
+ *   - 40/41/50: sem destaque + PR800044 via prod/cBenef (regressão v1.2.26);
+ *   - XML: ICMS51 na ordem orig,CST,modBC,vBC,cBenefRBC,(pRedBC),pICMS,vICMS,
+ *     vICMSOp,pDif,vICMSDif (Unimake Order=4; rejeição 353/929).
  */
 const { aplicarCstIcmsManualLinhas, CSTS_SEM_DESTAQUE, CSTS_MANUAIS } = require('../services/cst-icms-manual');
 const { xmlImpostoItem } = require('../services/sieg-nfe-xml');
@@ -18,7 +19,6 @@ function chk(cond, nome) {
   if (cond) { ok++; console.log('  OK  ' + nome); }
   else { fail++; console.log('FALHOU ' + nome); }
 }
-// Linhas como o fluxo automático deixa (FRISIA 11646: CST 00, 12%, BC = subtotal)
 function linhasFrisia() {
   return [
     { cProd: '634', price_subtotal: '4165.20', cst_icms: '00', picms: '12.00', vbc_icms: '4165.20', vicms: '499.82', difal: 0 },
@@ -27,72 +27,78 @@ function linhasFrisia() {
     { cProd: '834', price_subtotal: '10679.40', cst_icms: '00', picms: '12.00', vbc_icms: '10679.40', vicms: '1281.53', difal: 0 },
   ];
 }
-function limpaEnv() { delete process.env.NFE_CST51_MODO; delete process.env.NFE_CBENEF_DIFERIMENTO; delete process.env.NFE_CST51_PARCIAL_ALIQ; }
+function limpaEnv() { delete process.env.NFE_CST51_MODO; delete process.env.NFE_CBENEF_DIFERIMENTO; delete process.env.NFE_CST51_NOMINAL; delete process.env.NFE_CST51_PDIF; }
 
 // 1. listas
 chk(CSTS_MANUAIS.indexOf('51') >= 0, '1. CSTS_MANUAIS inclui 51');
-chk(CSTS_SEM_DESTAQUE.indexOf('51') < 0 && CSTS_SEM_DESTAQUE.join(',') === '40,41,50', '2. CSTS_SEM_DESTAQUE = 40/41/50 (51 saiu — parcial tem destaque)');
+chk(CSTS_SEM_DESTAQUE.indexOf('51') < 0 && CSTS_SEM_DESTAQUE.join(',') === '40,41,50', '2. CSTS_SEM_DESTAQUE = 40/41/50');
 
-// 2. PARCIAL padrão — valores da FRISIA
+// 2. PARCIAL padrão — codificação canônica do art. 28 (valores da FRISIA)
 limpaEnv();
 let ls = linhasFrisia();
 chk(aplicarCstIcmsManualLinhas(ls, '51', 'PR') === 4, '3. 51 aplica em 4 linhas');
-chk(ls.every((l) => l.cst_icms === '51'), '4. todas as linhas CST 51');
-chk(ls.every((l) => l.cbenef === 'PR830001'), '5. cBenef PR830001 em todas (evita 930)');
-chk(ls[0].vbc_icms === '4165.20' && ls[0].picms === '12.00' && ls[0].vicms === '499.82', '6. linha 1: BC 4165.20, alíq 12.00, vICMS 499.82');
-chk(ls[2].vicms === '105.77' && ls[3].vicms === '1281.53', '7. linhas 3/4 com arredondamento por item (798/799)');
+chk(ls.every((l) => l.cst_icms === '51' && l.mod_bc === '3' && l.difal === 0 && l.csosn === ''), '4. CST 51, modBC 3, sem CSOSN/DIFAL');
+chk(ls.every((l) => l.picms === '19.00'), '5. pICMS nominal 19.00 em todas');
+chk(ls.every((l) => l.cbenef_rbc === 'PR830001'), '6. cBenefRBC PR830001 em todas (dentro do grupo ICMS51)');
+chk(ls.every((l) => !('cbenef' in l) || !l.cbenef), '7. prod/cBenef NÃO é mais enviado p/ 51 (não chegava ao ICMS51)');
+chk(ls[0].vicmsop === '791.39' && ls[0].vicmsdif === '291.55' && ls[0].vicms === '499.84', '8. linha 1: Op 791.39, Dif 291.55, vICMS 499.84 (780/781/353)');
+chk(ls[1].vicms === '241.81' && ls[2].vicms === '105.77' && ls[3].vicms === '1281.57', '9. linhas 2-4: Op−Dif por item');
 const soma = ls.reduce((s, l) => s + parseFloat(l.vicms), 0);
-chk(Math.round(soma * 100) / 100 === 2128.92, '8. ICMSTot.vICMS esperado = 2128.92 (12% de 17741.00)');
-chk(ls.every((l) => l.mod_bc === '3' && l.csosn === '' && l.difal === 0), '9. modBC 3, sem CSOSN, sem DIFAL');
+chk(Math.round(soma * 100) / 100 === 2128.99, '10. ICMSTot.vICMS = 2128.99 (carga efetiva 12.0000% — art. 28 alínea a)');
+const somaOp = ls.reduce((s, l) => s + parseFloat(l.vicmsop), 0);
+chk(Math.round(somaOp * 100) / 100 === 3370.80, '11. ICMSTot coerente: soma vICMSOp = 3370.80 (19% de 17741)');
 
-// 3. PARCIAL com linha sem alíquota -> default 12; env sobrepõe
+// 3. overrides por env
 limpaEnv();
+process.env.NFE_CST51_NOMINAL = '18';
 ls = [{ price_subtotal: '100.00', cst_icms: '00', vbc_icms: '100.00' }];
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls[0].picms === '12.00' && ls[0].vicms === '12.00', '10. sem picms no fluxo: default 12%');
+chk(ls[0].picms === '18.00' && ls[0].vicmsop === '18.00' && ls[0].vicmsdif === '6.63' && ls[0].vicms === '11.37', '12. env NFE_CST51_NOMINAL muda nominal e o trio');
 limpaEnv();
-process.env.NFE_CST51_PARCIAL_ALIQ = '15';
+process.env.NFE_CST51_PDIF = '100';
 ls = [{ price_subtotal: '100.00', cst_icms: '00', vbc_icms: '100.00' }];
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls[0].picms === '15.00' && ls[0].vicms === '15.00', '11. env NFE_CST51_PARCIAL_ALIQ sobrepõe a alíquota');
+chk(ls[0].vicmsdif === '19.00' && ls[0].vicms === '0.00', '13. env NFE_CST51_PDIF=100 => diferimento total');
 limpaEnv();
 process.env.NFE_CBENEF_DIFERIMENTO = 'PR830002';
 ls = linhasFrisia();
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls.every((l) => l.cbenef === 'PR830002'), '12. env NFE_CBENEF_DIFERIMENTO sobrepõe o código');
+chk(ls.every((l) => l.cbenef_rbc === 'PR830002'), '14. env NFE_CBENEF_DIFERIMENTO sobrepõe o código');
 
 // 4. MODO TOTAL (v1.2.87 preservado)
 limpaEnv();
 process.env.NFE_CST51_MODO = 'total';
 ls = linhasFrisia();
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls.every((l) => l.cst_icms === '51' && parseFloat(l.vicms) === 0 && parseFloat(l.vbc_icms) === 0), '13. modo total: sem destaque');
-chk(ls.every((l) => !l.cbenef), '14. modo total: SEM cBenef por default');
+chk(ls.every((l) => l.cst_icms === '51' && parseFloat(l.vicms) === 0 && parseFloat(l.vbc_icms) === 0), '15. modo total: sem destaque');
+chk(ls.every((l) => !l.cbenef_rbc && !l.cbenef), '16. modo total: SEM cBenef por default');
 process.env.NFE_CBENEF_DIFERIMENTO = 'PR830005';
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls.every((l) => l.cbenef === 'PR830005'), '15. modo total: cBenef entra só via env');
+chk(ls.every((l) => l.cbenef_rbc === 'PR830005'), '17. modo total: cBenef entra só via env (cbenef_rbc)');
 limpaEnv();
 
 // 5. regressão 40/41/50
 limpaEnv();
 ls = [{ price_subtotal: '100.00', cst_icms: '00', picms: '12.00', vbc_icms: '100.00', vicms: '12.00' }];
 aplicarCstIcmsManualLinhas(ls, '41', 'PR');
-chk(ls[0].cst_icms === '41' && ls[0].cbenef === 'PR800044' && parseFloat(ls[0].vicms) === 0, '16. CST 41: sem destaque + PR800044 (regressão)');
+chk(ls[0].cst_icms === '41' && ls[0].cbenef === 'PR800044' && parseFloat(ls[0].vicms) === 0, '18. CST 41: sem destaque + PR800044 (prod/cBenef, regressão)');
 ls = [{ price_subtotal: '100.00', cst_icms: '00', picms: '12.00', vbc_icms: '100.00', vicms: '12.00' }];
 aplicarCstIcmsManualLinhas(ls, '40', 'PR');
-chk(ls[0].cst_icms === '40' && ls[0].cbenef === 'PR800044', '17. CST 40: sem destaque + PR800044 (regressão)');
+chk(ls[0].cst_icms === '40' && ls[0].cbenef === 'PR800044', '19. CST 40: sem destaque + PR800044 (regressão)');
 
 // 6. CST fora da lista / vazio
 ls = [{ cst_icms: '00' }];
-chk(aplicarCstIcmsManualLinhas(ls, '60', 'PR') === 0 && ls[0].cst_icms === '00', '18. CST 60 ignorado');
+chk(aplicarCstIcmsManualLinhas(ls, '60', 'PR') === 0 && ls[0].cst_icms === '00', '20. CST 60 ignorado');
 ls = [{ cst_icms: '00' }];
-chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '19. campo vazio ignorado');
+chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '21. campo vazio ignorado');
 
-// 7. XML: ICMS51 completo no parcial / mínimo no total
-const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '12.00', vicms: '499.82', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><pICMS>12.00</pICMS><vICMS>499.82</vICMS></ICMS51>') >= 0, '20. XML parcial: ICMS51 completo (modBC/vBC/pICMS/vICMS na ordem do XSD)');
-const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST></ICMS51>') >= 0, '21. XML total: ICMS51 mínimo (orig+CST)');
+// 7. XML: ordem do grupo ICMS51 (Unimake Order=4) + trio + cBenefRBC
+const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><cBenefRBC>PR830001</cBenefRBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif></ICMS51>') >= 0, '22. XML parcial: grupo completo na ordem do XSD (cBenefRBC após vBC, trio por último)');
+const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', cbenef_rbc: 'PR830005', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST><cBenefRBC>PR830005</cBenefRBC></ICMS51>') >= 0, '23. XML total: bloco mínimo + cBenefRBC (env)');
+const xmlTotalSimples = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlTotalSimples).indexOf('<ICMS51><orig>0</orig><CST>51</CST></ICMS51>') >= 0, '24. XML total sem código: bloco mínimo orig+CST');
 
 console.log('\nRESULTADO: ' + ok + ' OK, ' + fail + ' FALHAS');
 process.exit(fail ? 1 : 0);
