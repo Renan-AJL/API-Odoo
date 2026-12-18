@@ -91,7 +91,7 @@ app.get('/', (req, res) => res.redirect('/admin'));
 // AJL 04/11/2026: JSON de versao acessivel (o GET / redireciona ao painel e a
 // rota JSON da raiz era codigo morto — travava a conferencia de deploy).
 app.get('/version', (req, res) => {
-  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.90-credix-cst51-predbc-deferred', status: 'online' });
+  res.json({ service: 'Odoo Middleware Unificado', version: '1.2.91-credix-cst51-deferred-full', status: 'online' });
 });
 app.use('/api/v1/health', healthRoutes);
 app.use('/api/v1/cnpj', cnpjRoutes);
@@ -122,7 +122,7 @@ app.use('/callback/sieg', siegRoutes);
 app.get('/', (req, res) => {
   res.json({
     service: 'Odoo Middleware Unificado',
-    version: '1.2.90-credix-cst51-predbc-deferred',
+    version: '1.2.91-credix-cst51-deferred-full',
     empresa: config.empresa.nome,
     status: 'online',
     odoo_push: config.odoo.enabled ? 'ATIVO' : 'DESATIVADO',

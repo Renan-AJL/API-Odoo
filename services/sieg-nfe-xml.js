@@ -224,12 +224,15 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
       const temIcms51 = parseFloat(pICMS) > 0;
       const cbr = line.cbenef_rbc ? `<cBenefRBC>${esc(String(line.cbenef_rbc))}</cBenefRBC>` : '';
       if (temIcms51) {
-        const pr = line.predbc != null ? `<pRedBC>${num(line.predbc)}</pRedBC>` : '';
         const op = line.vicmsop ? `<vICMSOp>${num(line.vicmsop)}</vICMSOp>` : '';
         const pd = line.pdif ? `<pDif>${num(line.pdif)}</pDif>` : '';
         const vd = line.vicmsdif ? `<vICMSDif>${num(line.vicmsdif)}</vICMSDif>` : '';
         const vdef = line.vicmsdeferred ? `<vICMSDeferred>${num(line.vicmsdeferred)}</vICMSDeferred>` : '';
-        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC>${cbr}${pr}<pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${op}${pd}${vd}${vdef}</ICMS51></ICMS>`;
+        // v1.2.91: SEM pRedBC — o 225 de 21h25 (v1.2.90) provou que o XSD do ICMS51
+        // NÃO aceita pRedBC após cBenefRBC ("One of {pICMS, ...}" após vBC); a
+        // estrutura schema-válida é a da v1.2.89 (cBenefRBC após vBC, depois pICMS
+        // → vICMS → vICMSOp → pDif → vICMSDif) + vICMSDeferred no fim.
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC>${cbr}<pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${op}${pd}${vd}${vdef}</ICMS51></ICMS>`;
       } else {
         icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
       }

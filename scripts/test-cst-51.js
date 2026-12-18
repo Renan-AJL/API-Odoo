@@ -42,7 +42,7 @@ chk(ls.every((l) => l.picms === '19.00'), '5. pICMS nominal 19.00 em todas');
 chk(ls.every((l) => l.cbenef_rbc === 'PR830001'), '6. cBenefRBC PR830001 em todas (dentro do grupo ICMS51)');
 chk(ls.every((l) => !('cbenef' in l) || !l.cbenef), '7. prod/cBenef NÃO é mais enviado p/ 51 (não chegava ao ICMS51)');
 chk(ls[0].vicmsop === '791.39' && ls[0].vicmsdif === '291.55' && ls[0].vicms === '499.84', '8. linha 1: Op 791.39, Dif 291.55, vICMS 499.84 (780/781/353)');
-chk(ls[0].predbc === '0.00' && ls[0].vicmsdeferred === '291.55', '8b. pRedBC 0.00 informado (regra 929: conjunto de 7) + vICMSDeferred = vICMSDif');
+chk(ls[0].predbc === undefined && ls[0].vicmsdeferred === '291.55', '8b. SEM pRedBC (225 de 21h25: não existe no ICMS51) + vICMSDeferred = vICMSDif');
 chk(ls[1].vicms === '241.81' && ls[2].vicms === '105.77' && ls[3].vicms === '1281.57', '9. linhas 2-4: Op−Dif por item');
 const soma = ls.reduce((s, l) => s + parseFloat(l.vicms), 0);
 chk(Math.round(soma * 100) / 100 === 2128.99, '10. ICMSTot.vICMS = 2128.99 (carga efetiva 12.0000% — art. 28 alínea a)');
@@ -94,8 +94,8 @@ ls = [{ cst_icms: '00' }];
 chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '21. campo vazio ignorado');
 
 // 7. XML: ordem do grupo ICMS51 (Unimake Order=4) + pRedBC + trio + vICMSDeferred
-const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vicmsdeferred: '291.55', predbc: '0.00', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><cBenefRBC>PR830001</cBenefRBC><pRedBC>0.00</pRedBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMSDeferred>291.55</vICMSDeferred></ICMS51>') >= 0, '22. XML parcial: grupo completo (cBenefRBC, pRedBC=0, trio + vICMSDeferred na ordem do XSD)');
+const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vicmsdeferred: '291.55', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><cBenefRBC>PR830001</cBenefRBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMSDeferred>291.55</vICMSDeferred></ICMS51>') >= 0, '22. XML parcial: grupo completo (cBenefRBC após vBC, sem pRedBC, trio + vICMSDeferred)');
 const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', cbenef_rbc: 'PR830005', price_subtotal: '4165.20' }, '1', null, null);
 chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST><cBenefRBC>PR830005</cBenefRBC></ICMS51>') >= 0, '23. XML total: bloco mínimo + cBenefRBC (env)');
 const xmlTotalSimples = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);
