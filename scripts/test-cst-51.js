@@ -8,8 +8,11 @@
  *     — NF 75676: 930 com ele presente; 929 sem o trio);
  *   - env NFE_CST51_MODO='total' = v1.2.87 (sem destaque, cBenef só via env);
  *   - 40/41/50: sem destaque + PR800044 via prod/cBenef (regressão v1.2.26);
- *   - XML: ICMS51 na ordem orig,CST,modBC,vBC,cBenefRBC,(pRedBC),pICMS,vICMS,
- *     vICMSOp,pDif,vICMSDif (Unimake Order=4; rejeição 353/929).
+ *   - XML: ICMS51 na ordem do XSD VIGENTE (leiauteNFe_v4.00 do SVRS —
+ *     autorizadora da SEFAZ-PR; v1.2.95, validado com lxml em 18/12; os 225 de
+ *     18/12 são consistentes com este leiaute): orig, CST, modBC, cBenefRBC,
+ *     vBC, pICMS, vICMSOp, pDif, vICMSDif, vICMS, vBCFCP, pFCP, vFCP, pFCPDif,
+ *     vFCPDif — sem vICMSDeferred (não existe no leiaute).
  */
 const { aplicarCstIcmsManualLinhas, CSTS_SEM_DESTAQUE, CSTS_MANUAIS } = require('../services/cst-icms-manual');
 const { xmlImpostoItem } = require('../services/sieg-nfe-xml');
@@ -42,7 +45,7 @@ chk(ls.every((l) => l.picms === '19.00'), '5. pICMS nominal 19.00 em todas');
 chk(ls.every((l) => l.cbenef_rbc === 'PR830001'), '6. cBenefRBC PR830001 em todas (dentro do grupo ICMS51)');
 chk(ls.every((l) => !('cbenef' in l) || !l.cbenef), '7. prod/cBenef NÃO é mais enviado p/ 51 (não chegava ao ICMS51)');
 chk(ls[0].vicmsop === '791.39' && ls[0].vicmsdif === '291.55' && ls[0].vicms === '499.84', '8. linha 1: Op 791.39, Dif 291.55, vICMS 499.84 (780/781/353)');
-chk(ls[0].predbc === undefined && ls[0].vicmsdeferred === '291.55', '8b. SEM pRedBC (225 de 21h25: não existe no ICMS51) + vICMSDeferred = vICMSDif');
+chk(ls[0].predbc === undefined && ls[0].vicmsdeferred === undefined && ls[0].vfcpdif === '0.00', '8b. SEM pRedBC e SEM vICMSDeferred (não existem no leiaute vigente) + vFCPDif presente');
 chk(ls[1].vicms === '241.81' && ls[2].vicms === '105.77' && ls[3].vicms === '1281.57', '9. linhas 2-4: Op−Dif por item');
 const soma = ls.reduce((s, l) => s + parseFloat(l.vicms), 0);
 chk(Math.round(soma * 100) / 100 === 2128.99, '10. ICMSTot.vICMS = 2128.99 (carga efetiva 12.0000% — art. 28 alínea a)');
@@ -93,9 +96,10 @@ chk(aplicarCstIcmsManualLinhas(ls, '60', 'PR') === 0 && ls[0].cst_icms === '00',
 ls = [{ cst_icms: '00' }];
 chk(aplicarCstIcmsManualLinhas(ls, '', 'PR') === 0, '21. campo vazio ignorado');
 
-// 7. XML: ordem do grupo ICMS51 (Unimake Order=4) + pRedBC + trio + vICMSDeferred
-const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vicmsdeferred: '291.55', vbcfcp: '0.00', pfcp: '0.00', vfcp: '0.00', pfcpdif: '0.00', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
-chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMS>499.84</vICMS><vBCFCP>0.00</vBCFCP><pFCP>0.00</pFCP><vFCP>0.00</vFCP><pFCPDif>0.00</pFCPDif><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMSDeferred>291.55</vICMSDeferred><cBenefRBC>PR830001</cBenefRBC></ICMS51>') >= 0, '22. XML parcial: FCP + pFCPDif (225 de 21h51) + trio diferimento + cBenefRBC no fim');
+// 7. XML: ordem do grupo ICMS51 no XSD VIGENTE (SVRS — v1.2.95, validado lxml)
+const xmlParcial = xmlImpostoItem({ cst_icms: '51', orig: '0', mod_bc: '3', vbc_icms: '4165.20', picms: '19.00', vicms: '499.84', vicmsop: '791.39', pdif: '36.84', vicmsdif: '291.55', vbcfcp: '0.00', pfcp: '0.00', vfcp: '0.00', pfcpdif: '0.00', vfcpdif: '0.00', cbenef_rbc: 'PR830001', price_subtotal: '4165.20' }, '1', null, null);
+chk(String(xmlParcial).indexOf('<ICMS51><orig>0</orig><CST>51</CST><modBC>3</modBC><cBenefRBC>PR830001</cBenefRBC><vBC>4165.20</vBC><pICMS>19.00</pICMS><vICMSOp>791.39</vICMSOp><pDif>36.84</pDif><vICMSDif>291.55</vICMSDif><vICMS>499.84</vICMS><vBCFCP>0.00</vBCFCP><pFCP>0.00</pFCP><vFCP>0.00</vFCP><pFCPDif>0.00</pFCPDif><vFCPDif>0.00</vFCPDif></ICMS51>') >= 0, '22. XML parcial: trio ENTRE pICMS e vICMS, cBenefRBC antes de vBC, quarteto FCP com vFCPDif');
+chk(String(xmlParcial).indexOf('vICMSDeferred') < 0, '22b. SEM vICMSDeferred (não existe no leiaute vigente)');
 const xmlTotal = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', cbenef_rbc: 'PR830005', price_subtotal: '4165.20' }, '1', null, null);
 chk(String(xmlTotal).indexOf('<ICMS51><orig>0</orig><CST>51</CST><cBenefRBC>PR830005</cBenefRBC></ICMS51>') >= 0, '23. XML total: bloco mínimo + cBenefRBC (env)');
 const xmlTotalSimples = xmlImpostoItem({ cst_icms: '51', orig: '0', picms: '0.00', vicms: '0.00', price_subtotal: '4165.20' }, '1', null, null);

@@ -218,22 +218,31 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
       // (vICMSOp/pDif/vICMSDif — NT 2020.005; regra 929 exige quando vICMS>0) e
       // cBenefRBC DENTRO do grupo (prod/<cBenef>, posição Sieg dos 40/41/50, NÃO
       // chega ao ICMS51 — NF 75676 voltou 930 em 18/12 com ele presente).
-      // Ordem do XSD (Unimake Order=4): orig, CST, modBC, vBC, cBenefRBC,
-      // (pRedBC), pICMS, vICMS, vICMSOp, pDif, vICMSDif. Modo total (valores
-      // zerados) = bloco mínimo orig+CST (+cBenefRBC se houver via env).
+      // v1.2.95: ORDEM DO XSD VIGENTE (leiauteNFe_v4.00 do SVRS — autorizadora da
+      // SEFAZ-PR; baixado de dfe-portal.svrs.rs.gov.br e validado com lxml em
+      // 18/12; as rejeições 225 de 18/12 são consistentes com este leiaute):
+      //   orig, CST, modBC, cBenefRBC, vBC, pICMS, vICMSOp, pDif, vICMSDif,
+      //   vICMS, vBCFCP, pFCP, vFCP, pFCPDif, vFCPDif, (vFCPEfet).
+      // — o trio do diferimento fica ENTRE pICMS e vICMS (vICMSOp/pDif/vICMSDif
+      //   são opcionais e vICMS vem DEPOIS deles; por isso v1.2.92 passou até
+      //   vICMS e só quebrou em vICMSOp);
+      // — vICMSDeferred NÃO existe no leiaute vigente (v1.2.90/91 enviavam e o
+      //   grupo nem chegou a ser avaliado por causa do 225 em cBenefRBC);
+      // — vFCPDif é OBRIGATÓRIO após pFCPDif (o 225 de 21h51 parou em pFCPDif);
+      // — cBenefRBC vai ANTES de vBC (o 225 de 21h25/21h31 provou que depois de
+      //   vBC o XSD espera pICMS).
+      // Modo total (valores zerados) = bloco mínimo orig+CST (+cBenefRBC via env).
       const temIcms51 = parseFloat(pICMS) > 0;
       const cbr = line.cbenef_rbc ? `<cBenefRBC>${esc(String(line.cbenef_rbc))}</cBenefRBC>` : '';
       if (temIcms51) {
         const op = line.vicmsop ? `<vICMSOp>${num(line.vicmsop)}</vICMSOp>` : '';
         const pd = line.pdif ? `<pDif>${num(line.pdif)}</pDif>` : '';
         const vd = line.vicmsdif ? `<vICMSDif>${num(line.vicmsdif)}</vICMSDif>` : '';
-        const vdef = line.vicmsdeferred ? `<vICMSDeferred>${num(line.vicmsdeferred)}</vICMSDeferred>` : '';
-        // v1.2.93: trio FCP entre vICMS e vICMSOp (o 225 de 21h44 apontou vBCFCP
-        // após vICMS). Ordem tentada: orig, CST, modBC, vBC, pICMS, vICMS,
-        // vBCFCP, pFCP, vFCP, vICMSOp, pDif, vICMSDif, vICMSDeferred, cBenefRBC.
-        const fcp = line.vbcfcp != null ? `<vBCFCP>${num(line.vbcfcp)}</vBCFCP><pFCP>${num(line.pfcp)}</pFCP><vFCP>${num(line.vfcp)}</vFCP>` : '';
-        const pfd = line.pfcpdif != null ? `<pFCPDif>${num(line.pfcpdif)}</pFCPDif>` : '';
-        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC><vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS><vICMS>${vICMS}</vICMS>${fcp}${pfd}${op}${pd}${vd}${vdef}${cbr}</ICMS51></ICMS>`;
+        // Quarteto FCP OBRIGATÓRIO no ICMS51 do leiaute vigente (vBCFCP/pFCP/vFCP
+        // — 225 de 21h44; pFCPDif — 225 de 21h51; vFCPDif obrigatório no XSD),
+        // SEMPRE emitido (0.00 quando não há FCP) para não voltar 225.
+        const fcp = `<vBCFCP>${num(line.vbcfcp || '0')}</vBCFCP><pFCP>${num(line.pfcp || '0')}</pFCP><vFCP>${num(line.vfcp || '0')}</vFCP><pFCPDif>${num(line.pfcpdif || '0')}</pFCPDif><vFCPDif>${num(line.vfcpdif || '0')}</vFCPDif>`;
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC>${cbr}<vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS>${op}${pd}${vd}<vICMS>${vICMS}</vICMS>${fcp}</ICMS51></ICMS>`;
       } else {
         icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
       }

@@ -643,3 +643,22 @@ Stage Summary:
 - EVIDÊNCIA EMPÍRICA RELEVANTE: 10+ notas com CST 41 manual + PR800044 AUTORIZADAS pela SEFAZ-PR (todas intraestado AJL-PR, dez/2026) — política always-send validada para 40/41/50; para 51 não existe registro anterior, por isso default sem cBenef.
 - TESTES: novo scripts/test-cst-51.js (12 checks: lista, sem destaque, sem cBenef default, env override, regressão 40/41/50 com PR800044, CST fora da lista intocado) + regressão completa 41 checks OK. Deploy no ar 19h55 (autoDeploy disparou sem nudge).
 - ANTECIPO DE RISCO: primeira emissão com 51 pode voltar 930 (cBenef obrigatório) — caminho: código do contador -> env NFE_CBENEF_DIFERIMENTO no Render -> reemitir. Fatura anterior NFe 00073658 (mesmo valor) foi AUTORIZADA em 09/11 e cancelada por decisão do emitente (cancelamento rejeitado 15/12 por prazo; status final Cancelado 18/12) — a reemissão pela 11646 é limpa.
+
+---
+Task ID: 4
+Agent: main
+Task: v1.2.95 — CST 51: ordem do grupo ICMS51 corrigida para o XSD VIGENTE (fatura 75676/FRISIA 11646, 8 tentativas + 1 presa em 'processando')
+
+Work Log:
+- Conectou ao Odoo (XML-RPC) e leu a fatura 11646: x_studio_cst_icms='51', x_studio_nfe_status='processando' desde 21:55 (18/12), sem chave/protocolo — tentativa v1.2.94 morreu no rolling deploy (chatter 'Solicitado (v1.2.94)' postado, nenhum resultado; middleware real é api-odoo-rhzf.onrender.com, saudável na v1.2.94)
+- Baixou o XSD VIGENTE do SVRS (dfe-portal.svrs.rs.gov.br/Schemas/PRNFH/leiauteNFe_v4.00.xsd — SVRS é a autorizadora da SEFAZ-PR p/ NF-e) e provou com lxml que a ordem da v1.2.94 (vBC,pICMS,vICMS,vBCFCP,pFCP,vFCP,pFCPDif,vICMSOp,pDif,vICMSDif,vICMSDeferred,cBenefRBC) reprovaria com 225 de novo: após pFCPDif o XSD espera vFCPDif (obrigatório); vICMSDeferred NÃO existe no leiaute; cBenefRBC não pode ir depois de vBC; vICMSOp/pDif/vICMSDif ficam ENTRE pICMS e vICMS (todos opcionais, por isso v1.2.92 passou até vICMS e quebrou em vICMSOp)
+- Confirmou que as 4 rejeições 225 de 18/12 (21h25/21h31 col 2056, 21h44 col 2095, 21h51 col 2150) são exatamente consistentes com este XSD
+- Corrigiu sieg-nfe-xml.js: ICMS51 parcial = orig, CST, modBC, cBenefRBC, vBC, pICMS, vICMSOp, pDif, vICMSDif, vICMS, vBCFCP, pFCP, vFCP, pFCPDif, vFCPDif (quarteto FCP SEMPRE emitido, 0.00 sem FCP; sem vICMSDeferred)
+- Corrigiu cst-icms-manual.js: removeu vicmsdeferred, incluiu vfcpdif='0.00'
+- scripts/validate: bloco real do builder validado contra o XSD SVRS = PASS nos 4 itens da fatura (vBC 4165.20/2015.00/881.40/10679.40; vICMSOp 791.39/382.85/167.47/2029.09 = 19%; vICMSDif = Op×36.84%; vICMS 499.84/241.81/105.77/1281.57; soma vICMS 2128.99 = carga efetiva 12%)
+- test-cst-51.js: checks atualizados (22 novo formato + 22b sem vICMSDeferred) = 26 OK; regressão fiscal (cst-manual, cbenef-industrializacao, st-icms, difal-xml, nfe-icms-zero) TODOS PASS
+- server+health bumpados 1.2.95-credix-cst51-ordem-vigente (regra dourada)
+
+Stage Summary:
+- Modificado: services/sieg-nfe-xml.js (ordem ICMS51 = XSD vigente), services/cst-icms-manual.js (vfcpdif, sem vicmsdeferred), scripts/test-cst-51.js (26 checks), server.js + routes/health.js (1.2.95)
+- Pendência operacional: fatura 11646 presa em 'processando' → voltar a 'pendente' e reemitir após o deploy

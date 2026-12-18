@@ -12,8 +12,13 @@
  *                 do grupo ICMS51. SEFAZ-PR valida CST 51 estritamente: sem código
  *                 = rejeição 930; código de outra família = 928; vICMS>0 sem o
  *                 trio do diferimento = rejeição 929 (18/12, NF 75676).
- *                 env NFE_CST51_MODO='total' volta ao comportamento v1.2.87
- *                 (sem destaque, sem cBenef default).
+ *                 v1.2.95 — ordem do grupo corrigida para o XSD VIGENTE (leiauteNFe
+ *                 _v4.00 do SVRS, autorizadora da PR, validado lxml 18/12; os 225
+ *                 de 18/12 são consistentes com ele): orig, CST, modBC, cBenefRBC,
+ *                 vBC, pICMS, vICMSOp, pDif, vICMSDif, vICMS, vBCFCP, pFCP, vFCP,
+ *                 pFCPDif, vFCPDif — vICMSDeferred NÃO existe e vFCPDif (0.00)
+ *                 é obrigatório. env NFE_CST51_MODO='total' volta ao comportamento
+ *                 v1.2.87 (sem destaque, sem cBenef default).
  * cBenef PR800044 entra para 40/41/50 quando o EMITENTE é do Paraná
  * (rejeição 930 — NT 2019.001 regra 930_N12-85; tabela oficial SEFAZ-PR).
  * CST 40 sem código de isenção aplicável é sempre rejeitado, então em PR o
@@ -35,8 +40,11 @@ function round2(v) { return Math.round((parseFloat(v) + Number.EPSILON) * 100) /
  * vICMS = vICMSOp − vICMSDif (353) => carga efetiva ≈ 12% destacada.
  * cBenefRBC (PR830001, inciso I do art. 28) vai DENTRO do grupo ICMS51 —
  * prod/<cBenef> (posição Sieg usada p/ 40/41/50) NÃO chega ao ICMS51: NF 75676
- * voltou 930+929 em 18/12 com ele presente. Ordem do grupo (XSD/Unimake Order=4):
- * orig, CST, modBC, vBC, cBenefRBC, (pRedBC), pICMS, vICMS, vICMSOp, pDif, vICMSDif.
+ * voltou 930+929 em 18/12 com ele presente. Ordem do grupo no XSD VIGENTE
+ * (leiauteNFe_v4.00 SVRS — autorizadora da PR; v1.2.95, validado lxml 18/12;
+ * os 225 de 18/12 são consistentes com este leiaute): orig, CST, modBC,
+ * cBenefRBC, vBC, pICMS, vICMSOp, pDif, vICMSDif, vICMS, vBCFCP, pFCP, vFCP,
+ * pFCPDif, vFCPDif — vICMSDeferred não existe e vFCPDif é obrigatório.
  * TOTAL (env NFE_CST51_MODO='total'): comportamento v1.2.87 — sem destaque e
  * cBenef somente via env (não inventar código).
  */
@@ -82,12 +90,11 @@ function aplicarCst51(linesData, uf) {
     ld.vicmsop = op.toFixed(2);
     ld.pdif = pdif.toFixed(2);
     ld.vicmsdif = dif.toFixed(2);
-    ld.vicmsdeferred = dif.toFixed(2);            // vICMSDeferred (NT 2020.005)
-    ld.vbcfcp = '0.00';                           // trio FCP presente no ICMS51 (225 de 21h44:
-    ld.pfcp = '0.00';                             // após vICMS o XSD espera vBCFCP)
-    ld.vfcp = '0.00';
-    ld.pfcpdif = '0.00';                          // pFCPDif obrigatório após vFCP (225 de
-                                                  // 21h51 — NT 2020.005, diferimento do FCP)
+    ld.vbcfcp = '0.00';                           // quarteto FCP OBRIGATÓRIO no ICMS51
+    ld.pfcp = '0.00';                             // do leiaute vigente (225 de 21h44 = vBCFCP;
+    ld.vfcp = '0.00';                             // 225 de 21h51 = pFCPDif; vFCPDif obrigatório
+    ld.pfcpdif = '0.00';                          // no XSD — tudo 0.00 quando não há FCP)
+    ld.vfcpdif = '0.00';
     ld.vicms = round2(op - dif).toFixed(2);       // vICMS    (regra 353: Op - Dif)
     ld.difal = 0;
     if (cBenef) {
