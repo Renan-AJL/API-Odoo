@@ -47,6 +47,9 @@ function round2(v) { return Math.round((parseFloat(v) + Number.EPSILON) * 100) /
  * pFCPDif, vFCPDif — vICMSDeferred não existe e vFCPDif é obrigatório.
  * TOTAL (env NFE_CST51_MODO='total'): comportamento v1.2.87 — sem destaque e
  * cBenef somente via env (não inventar código).
+ * v1.2.96 — o código de benefício vai nas DUAS posições do leiaute vigente:
+ * prod/cBenef (det/prod/cBenef — posição que a regra 930 da SEFAZ-PR verifica,
+ * como nos CST 40/41/50) e cBenefRBC dentro do ICMS51 (posição do XSD atual).
  */
 function aplicarCst51(linesData, uf) {
   var modo = String(process.env.NFE_CST51_MODO || '').trim().toLowerCase();
@@ -73,10 +76,15 @@ function aplicarCst51(linesData, uf) {
       ld.difal = 0;
       if (cBenef) {
         ld.cbenef_rbc = cBenef;
+        ld.cbenef = cBenef;   // v1.2.96: também prod/cBenef (regra 930 SEFAZ-PR)
       } else if ('cbenef_rbc' in ld) {
         delete ld.cbenef_rbc;
       }
-      if ('cbenef' in ld) delete ld.cbenef;
+      if (cBenef) {
+        ld.cbenef = cBenef;
+      } else if ('cbenef' in ld) {
+        delete ld.cbenef;
+      }
       continue;
     }
     var bc = parseFloat(ld.vbc_icms || ld.vbc || ld.price_subtotal || 0);
@@ -99,10 +107,20 @@ function aplicarCst51(linesData, uf) {
     ld.difal = 0;
     if (cBenef) {
       ld.cbenef_rbc = cBenef;
+      // v1.2.96: prod/cBenef TAMBÉM é enviado — a regra 930 da SEFAZ-PR ("CST
+      // com benefício fiscal e não informado o código") verifica o cBenef na
+      // posição PROD (como nos CST 40/41/50, que passam assim) e IGNOROU o
+      // cBenefRBC do ICMS51: NF 75678 voltou 930 2x em 18/12 22h38 com o
+      // cBenefRBC presente e schema-válido. As duas posições coexistem no
+      // leiaute vigente (det/prod/cBenef e ICMS51/cBenefRBC).
     } else if ('cbenef_rbc' in ld) {
       delete ld.cbenef_rbc;
     }
-    if ('cbenef' in ld) delete ld.cbenef;
+    if (cBenef) {
+      ld.cbenef = cBenef;
+    } else if ('cbenef' in ld) {
+      delete ld.cbenef;
+    }
   }
   return linesData.length;
 }

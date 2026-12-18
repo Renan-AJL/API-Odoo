@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
     res.json({
       success: true,
       service: 'odoo-middleware-unified',
-      version: '1.2.95-credix-cst51-ordem-vigente',
+      version: '1.2.96-credix-cst51-cbenef-prod',
       status: 'healthy',
       timestamp: new Date().toISOString(),
       modules: {

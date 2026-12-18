@@ -662,3 +662,20 @@ Work Log:
 Stage Summary:
 - Modificado: services/sieg-nfe-xml.js (ordem ICMS51 = XSD vigente), services/cst-icms-manual.js (vfcpdif, sem vicmsdeferred), scripts/test-cst-51.js (26 checks), server.js + routes/health.js (1.2.95)
 - Pendência operacional: fatura 11646 presa em 'processando' → voltar a 'pendente' e reemitir após o deploy
+
+---
+Task ID: 5
+Agent: main
+Task: v1.2.96 — CST 51: regra 930 da SEFAZ-PR verifica prod/cBenef (não o cBenefRBC do ICMS51)
+
+Work Log:
+- Deploy v1.2.95 confirmado 22:37:13 UTC; fatura 11646 destravada ('processando'→'pendente') e ciclo disparado
+- 3 tentativas às 22:38 (2 instâncias no rolling deploy): a ANTIGA (v1.2.94) reprovou 225 col 2173 'esperado vFCPDif' — exatamente o que a validação lxml previu; as DUAS da v1.2.95 PASSARAM no schema (ordem nova) mas a SEFAZ-PR devolveu 930 'CST com benefício fiscal e não informado o código' 2x [nItem:1]
+- Baixou os anexos 45067/45068 e confirmou: cBenefRBC=PR830001 presente e na posição certa do ICMS51, e mesmo assim 930
+- Confrontou com o leiaute vigente: det/prod/cBenef AINDA existe (NT 2019.001) e é a posição que satisfaz a 930 nos CST 40/41/50 (emissões reais autorizadas assim); o cBenefRBC (ICMS51) sozinho NÃO satisfaz a 930 da PR
+- Fix: cst-icms-manual.js agora grava o código nas DUAS posições (ld.cbenef no prod + ld.cbenef_rbc no ICMS51), nos modos parcial e total
+- test-cst-51.js: checks 7 e 17 atualizados = 26 OK; server+health bumpados 1.2.96-credix-cst51-cbenef-prod (regra dourada)
+
+Stage Summary:
+- Modificado: services/cst-icms-manual.js (dupla posição do cBenef p/ 51), scripts/test-cst-51.js, server.js + routes/health.js (1.2.96)
+- Numeração: retry emitirá nNF 75678 de novo (contador só avança na autorização)

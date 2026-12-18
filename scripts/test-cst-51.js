@@ -43,7 +43,7 @@ chk(aplicarCstIcmsManualLinhas(ls, '51', 'PR') === 4, '3. 51 aplica em 4 linhas'
 chk(ls.every((l) => l.cst_icms === '51' && l.mod_bc === '3' && l.difal === 0 && l.csosn === ''), '4. CST 51, modBC 3, sem CSOSN/DIFAL');
 chk(ls.every((l) => l.picms === '19.00'), '5. pICMS nominal 19.00 em todas');
 chk(ls.every((l) => l.cbenef_rbc === 'PR830001'), '6. cBenefRBC PR830001 em todas (dentro do grupo ICMS51)');
-chk(ls.every((l) => !('cbenef' in l) || !l.cbenef), '7. prod/cBenef NÃO é mais enviado p/ 51 (não chegava ao ICMS51)');
+chk(ls.every((l) => l.cbenef === 'PR830001'), '7. prod/cBenef TAMBÉM é enviado p/ 51 (regra 930 SEFAZ-PR verifica prod/cBenef — 930 2x em 22h38 com só cBenefRBC)');
 chk(ls[0].vicmsop === '791.39' && ls[0].vicmsdif === '291.55' && ls[0].vicms === '499.84', '8. linha 1: Op 791.39, Dif 291.55, vICMS 499.84 (780/781/353)');
 chk(ls[0].predbc === undefined && ls[0].vicmsdeferred === undefined && ls[0].vfcpdif === '0.00', '8b. SEM pRedBC e SEM vICMSDeferred (não existem no leiaute vigente) + vFCPDif presente');
 chk(ls[1].vicms === '241.81' && ls[2].vicms === '105.77' && ls[3].vicms === '1281.57', '9. linhas 2-4: Op−Dif por item');
@@ -78,7 +78,7 @@ chk(ls.every((l) => l.cst_icms === '51' && parseFloat(l.vicms) === 0 && parseFlo
 chk(ls.every((l) => !l.cbenef_rbc && !l.cbenef), '16. modo total: SEM cBenef por default');
 process.env.NFE_CBENEF_DIFERIMENTO = 'PR830005';
 aplicarCstIcmsManualLinhas(ls, '51', 'PR');
-chk(ls.every((l) => l.cbenef_rbc === 'PR830005'), '17. modo total: cBenef entra só via env (cbenef_rbc)');
+chk(ls.every((l) => l.cbenef_rbc === 'PR830005' && l.cbenef === 'PR830005'), '17. modo total: cBenef entra só via env (cbenef_rbc + prod/cBenef)');
 limpaEnv();
 
 // 5. regressão 40/41/50
