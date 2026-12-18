@@ -1399,7 +1399,9 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
       var nLinhaCst = aplicarCstIcmsManualLinhas(linesData, cstManualVal, (company && company.state) || 'PR');
       if (nLinhaCst) {
         console.log('[SIEG-EMIT] CST ICMS MANUAL ' + cstNorm + ' aplicado em ' + nLinhaCst + ' linha(s): vBC/vICMS 0'
-          + (String((company && company.state) || 'PR').toUpperCase() === 'PR' ? ' + cBenef (rejeição 930)' : ''));
+          + (cstNorm === '51'
+              ? ' (diferimento — cBenef só com NFE_CBENEF_DIFERIMENTO definido)'
+              : (String((company && company.state) || 'PR').toUpperCase() === 'PR' ? ' + cBenef (rejeição 930)' : '')));
       }
     } else if (cstNorm) {
       console.log('[SIEG-EMIT] CST ICMS manual "' + cstManualVal + '" fora de ' + JSON.stringify(CSTS_SEM_DESTAQUE) + ' — ignorado (fluxo automático)');
