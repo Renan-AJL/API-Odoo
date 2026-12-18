@@ -258,8 +258,17 @@ router.post('/processar', apiKeyAuth, async function(req, res) {
     if (String(inv.x_studio_forma_de_pagamento || '').indexOf('Credix') === -1) {
       return res.json({ success: false, message: 'A forma de pagamento da fatura não é Credix.' });
     }
-    if (inv.x_studio_credix_order_id && !inv.x_studio_credix_cancelado) {
-      return res.json({ success: false, message: 'Esta fatura já tem pedido CrediPay (' + inv.x_studio_credix_order_id + '). Cancele antes de reemitir.' });
+    // v1.2.86 (blindagem reembolso NF-e 75643/Protenpar 18/12): a CrediPay
+    // registra a NF-e no pedido na CRIAÇÃO e NUNCA aceita o mesmo número em
+    // outro pedido ("Invoice with the given invoice number already exists" —
+    // mesmo depois de reembolso/cancelamento). Reemissão na MESMA fatura, logo,
+    // nunca funciona: bloqueia com pedido anterior em QUALQUER estado e orienta
+    // emitir NF-e NOVA quando o anterior estiver reembolsado/cancelado.
+    if (inv.x_studio_credix_order_id) {
+      if (!inv.x_studio_credix_cancelado) {
+        return res.json({ success: false, message: 'Esta fatura já tem pedido CrediPay ATIVO (' + inv.x_studio_credix_order_id + '). Cancele-o antes de qualquer outra ação — reemitir sobre pedido ativo cria pedido duplicado.' });
+      }
+      return res.json({ success: false, message: 'Esta fatura já teve um pedido CrediPay (' + inv.x_studio_credix_order_id + ' — reembolsado/cancelado). A CrediPay NÃO aceita a mesma NF-e em um novo pedido ("Invoice with the given invoice number already exists"). CANCELE esta NF-e e emita uma NOTA NOVA — o boleto CrediPay é gerado na fatura nova.' });
     }
     if (inv.x_studio_nfe_status !== 'autorizada') {
       return res.json({ success: false, message: 'A NF-e da fatura ' + (inv.name || odooId) + ' não está autorizada (' + (inv.x_studio_nfe_status || '—') + '). Emita a NF-e antes de gerar o boleto CrediPay.' });
@@ -503,6 +512,12 @@ router.post('/cancelar', apiKeyAuth, async function(req, res) {
     }
     var order = await credix.obterPedido(orderId);
     var st = String(order.displayStatus || order.status || '');
+    // v1.2.86 (blindagem): pedido já em estado terminal não recebe segunda
+    // chamada de cancelamento/reembolso — evita duplo reembolso por clique
+    // repetido ou reprocessamento automático.
+    if (['Refunded', 'RefundInProgress', 'Cancelled', 'Canceled', 'NfValidationFailed', 'Failed', 'Rejected', 'Expired'].indexOf(st) !== -1) {
+      return res.json({ success: false, message: 'O pedido CrediPay ' + orderId + ' da fatura ' + (inv.name || odooId) + ' já está em ' + st + ' — nada a cancelar/reembolsar.' });
+    }
     var acaoUsada;
     if (['Captured', 'PartiallyCaptured'].indexOf(st) !== -1) {
       // já capturado: cancel não é permitido — a volta é REEMBOLSO integral
