@@ -780,6 +780,37 @@ function esperar(ms) {
   return new Promise(function(ok) { setTimeout(ok, ms); });
 }
 
+// v1.2.83 — ESCOPO DE ANÁLISE VIA API pendente na conta CrediPay da AJL
+// (demanda 18/12/2026 — CNPJ 04.211.209/0001-55 / HW EMPREITEIRA: o POST
+// /v2/credit-limit/request devolve "HTTP 403: You cannot consume this service"
+// enquanto o escopo de análise não for habilitado pela CrediPay — pedido em
+// aberto no suporte-credpay@credpay.com). O 403 NÃO é falha do fluxo: é o
+// estado atual da conta. Antes estourava success=false e a SA mostrava
+// "Operação inválida" bloqueando o operador; agora vira RESPOSTA OPERACIONAL
+// (success=true, resultado='nao_cadastrado', escopo_analise_bloqueado=true)
+// com a orientação padrão: cadastrar o comprador no PORTAL DE PRODUÇÃO e
+// clicar ATUALIZAR CREDOX (que passa a funcionar inclusive sem consulta
+// prévia — guarda removida na SA do Odoo). Padrão para TODOS os CNPJs
+// enquanto o escopo não for liberado.
+function eErroEscopoAnalise(e) {
+  var msg = String((e && e.message) || '');
+  var status = (e && (e.httpStatus || e.credixCode)) || '';
+  return /403/i.test(String(status)) || /cannot consume this service/i.test(msg);
+}
+
+function respostaEscopoBloqueado(saida, fmt) {
+  saida.resultado = 'nao_cadastrado';
+  saida.status_credipay = 'escopo_analise_bloqueado';
+  saida.escopo_analise_bloqueado = true;
+  saida.mensagem = '<b>ANÁLISE DE CRÉDITO VIA API INDISPONÍVEL</b> — o escopo de análise ainda não está habilitado na conta CrediPay da AJL (pendência em aberto com o suporte CrediPay).<br/>'
+    + 'O comprador <b>' + fmt + '</b> não está cadastrado na CrediPay <b>PRODUÇÃO</b>.<br/>'
+    + '<b>O que fazer:</b><br/>'
+    + '1. No PORTAL DE PRODUÇÃO da CrediPay (credipay.credix.finance), aba <b>Compradores</b> → <b>Novo comprador</b> → informe CNPJ, nome e limite esperado (a análise roda pelo portal).<br/>'
+    + '2. Assim que o comprador aparecer, clique <b>ATUALIZAR CREDOX</b> aqui — o sistema grava os limites reais automaticamente neste contato.<br/>'
+    + '<i>Atenção: cadastro feito no portal de TESTES (staging) NÃO aparece aqui — confira se você está no portal de produção antes de cadastrar.</i>';
+  return saida;
+}
+
 // Faz polling do status da análise até sair de Created/Pending ou esgotar maxMs
 async function aguardarAnalise(requestId, maxMs) {
   var inicio = Date.now();
@@ -859,7 +890,16 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
         resultado = 'nao_cadastrado';
       } else {
         saida.request_id = requestId;
-        var anal = await aguardarAnalise(requestId, 45000);
+        var anal = null;
+        try {
+          anal = await aguardarAnalise(requestId, 45000);
+        } catch (eAnalise) {
+          if (eErroEscopoAnalise(eAnalise)) {
+            logger.info('[CREDIX] consulta-limite ' + fmt + ' -> escopo de análise bloqueado (403) na consulta da análise — resposta operacional');
+            return res.json(respostaEscopoBloqueado(saida, fmt));
+          }
+          throw eAnalise;
+        }
         statusCredipay = String((anal && anal.status) || '—');
         if (statusCredipay === 'Finished') {
           buyer = await credix.buscarComprador(taxId);
@@ -881,7 +921,19 @@ router.post('/consulta-limite', apiKeyAuth, async function(req, res) {
       // análise — sem espera longa aqui. O resultado real (elegível ou não +
       // valor aprovado) é trazido pelo botão ATUALIZAR CREDIX (1–2 min).
       // Nenhum limite é gravado nesta etapa.
-      var req1 = await credix.solicitarAnaliseCredito(taxId);
+      // v1.2.83: 403 de escopo pendente -> resposta OPERACIONAL (sem erro
+      // bloqueante no Odoo) — o contato fica marcado como consultado e a
+      // ATUALIZAR CREDOX passa a ser o caminho padrão após o cadastro no portal.
+      var req1 = null;
+      try {
+        req1 = await credix.solicitarAnaliseCredito(taxId);
+      } catch (eAnalise) {
+        if (eErroEscopoAnalise(eAnalise)) {
+          logger.info('[CREDIX] consulta-limite ' + fmt + ' -> escopo de análise bloqueado (403) — resposta operacional');
+          return res.json(respostaEscopoBloqueado(saida, fmt));
+        }
+        throw eAnalise;
+      }
       requestId = String((req1 && req1.id) || '');
       saida.request_id = requestId;
       statusCredipay = String((req1 && req1.status) || 'Pending');
