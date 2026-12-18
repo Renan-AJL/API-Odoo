@@ -93,6 +93,11 @@ function aplicarCst51(linesData, uf) {
     ld.cst_icms = '51';
     ld.mod_bc = '3';
     ld.csosn = '';
+    ld.predbc = '0.00';                           // pRedBC — regra 929 exige o conjunto COMPLETO
+                                                  // (modBC, pRedBC, vBC, pICMS, vICMSOp, pDif,
+                                                  // vICMSDif): NF 75678 voltou 929 em 22h47 com
+                                                  // tudo MENOS pRedBC (o 929 de 20h53 veio com
+                                                  // XML mínimo). 0.00 quando não há redução.
     ld.vbc_icms = round2(bc).toFixed(2);
     ld.picms = nominal.toFixed(2);
     ld.vicmsop = op.toFixed(2);

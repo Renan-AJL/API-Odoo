@@ -231,10 +231,16 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
       // — vFCPDif é OBRIGATÓRIO após pFCPDif (o 225 de 21h51 parou em pFCPDif);
       // — cBenefRBC vai ANTES de vBC (o 225 de 21h25/21h31 provou que depois de
       //   vBC o XSD espera pICMS).
+      // v1.2.97: pRedBC=0.00 ENTRE modBC e cBenefRBC — a regra 929 da SEFAZ-PR
+      // exige o conjunto COMPLETO modBC+pRedBC+vBC+pICMS+vICMSOp+pDif+vICMSDif
+      // (929 de 22h47 veio com tudo MENOS pRedBC). Em v1.2.90 o pRedBC foi
+      // tentado DEPOIS do cBenefRBC/vBC e deu 225; a posição correta é esta
+      // (XSD: modBC?, pRedBC?, cBenefRBC?).
       // Modo total (valores zerados) = bloco mínimo orig+CST (+cBenefRBC via env).
       const temIcms51 = parseFloat(pICMS) > 0;
       const cbr = line.cbenef_rbc ? `<cBenefRBC>${esc(String(line.cbenef_rbc))}</cBenefRBC>` : '';
       if (temIcms51) {
+        const prb = line.predbc ? `<pRedBC>${num(line.predbc)}</pRedBC>` : '';
         const op = line.vicmsop ? `<vICMSOp>${num(line.vicmsop)}</vICMSOp>` : '';
         const pd = line.pdif ? `<pDif>${num(line.pdif)}</pDif>` : '';
         const vd = line.vicmsdif ? `<vICMSDif>${num(line.vicmsdif)}</vICMSDif>` : '';
@@ -242,7 +248,7 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
         // — 225 de 21h44; pFCPDif — 225 de 21h51; vFCPDif obrigatório no XSD),
         // SEMPRE emitido (0.00 quando não há FCP) para não voltar 225.
         const fcp = `<vBCFCP>${num(line.vbcfcp || '0')}</vBCFCP><pFCP>${num(line.pfcp || '0')}</pFCP><vFCP>${num(line.vfcp || '0')}</vFCP><pFCPDif>${num(line.pfcpdif || '0')}</pFCPDif><vFCPDif>${num(line.vfcpdif || '0')}</vFCPDif>`;
-        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC>${cbr}<vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS>${op}${pd}${vd}<vICMS>${vICMS}</vICMS>${fcp}</ICMS51></ICMS>`;
+        icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST><modBC>${modBC || '3'}</modBC>${prb}${cbr}<vBC>${vBC}</vBC><pICMS>${pICMS}</pICMS>${op}${pd}${vd}<vICMS>${vICMS}</vICMS>${fcp}</ICMS51></ICMS>`;
       } else {
         icmsBlock = `<ICMS><ICMS51><orig>${orig}</orig><CST>${cstIcms}</CST>${cbr}</ICMS51></ICMS>`;
       }

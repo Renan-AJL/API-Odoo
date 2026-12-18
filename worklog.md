@@ -679,3 +679,18 @@ Work Log:
 Stage Summary:
 - Modificado: services/cst-icms-manual.js (dupla posição do cBenef p/ 51), scripts/test-cst-51.js, server.js + routes/health.js (1.2.96)
 - Numeração: retry emitirá nNF 75678 de novo (contador só avança na autorização)
+
+---
+Task ID: 6
+Agent: main
+Task: v1.2.97 — CST 51: pRedBC=0.00 fecha o conjunto da regra 929 (hipótese do consultor validada)
+
+Work Log:
+- Emissão v1.2.96 às 22:47 (fatura 11646): PASSOU na 930 (prod/cBenef funcionou — XML 45069 confirma <cBenef> no prod) mas voltou 929 "CST de diferimento sem as informações de diferimento" — com o trio vICMSOp/pDif/vICMSDif/vICMS presente
+- Confrontou com o conjunto completo do CST 51 (modBC, pRedBC, vBC, pICMS, vICMSOp, pDif, vICMSDif): o ÚNICO faltante era pRedBC — explica os dois 929 (20h53 mínimo e 22h47 completo-menos-pRedBC); hipótese do consultor (análise externa do Marcus) validada empiricamente
+- lxml contra o XSD SVRS: pRedBC? fica ENTRE modBC? e cBenefRBC? (em v1.2.90 foi tentado DEPOIS do cBenefRBC/vBC e deu 225 col 2056); o quarteto FCP é OPCIONAL no leiaute vigente (a proposta do consultor sem FCP também valida — parse anterior de minOccurs estava errado; mantido 0.00 por ser schema-válido e já transitando)
+- Fix: cst-icms-manual.js grava ld.predbc='0.00' no modo parcial; sieg-nfe-xml.js emite <pRedBC> após modBC e antes de cBenefRBC; testes 8b/22 atualizados = 26 OK; blocos reais 4/4 PASS no XSD; server+health bumpados 1.2.97-credix-cst51-predbc (regra dourada)
+
+Stage Summary:
+- Modificado: services/cst-icms-manual.js, services/sieg-nfe-xml.js, scripts/test-cst-51.js, server.js + routes/health.js (1.2.97)
+- Estado esperado das regras: 930 OK (prod/cBenef), 929 pendente de reteste com pRedBC; numeração segue nNF 75678
