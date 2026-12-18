@@ -78,10 +78,12 @@ function aplicarCst51(linesData, uf) {
     ld.mod_bc = '3';
     ld.csosn = '';
     ld.vbc_icms = round2(bc).toFixed(2);
+    ld.predbc = '0.00';                           // regra 929 exige o conjunto INTEIRO (7 campos)
     ld.picms = nominal.toFixed(2);
     ld.vicmsop = op.toFixed(2);
     ld.pdif = pdif.toFixed(2);
     ld.vicmsdif = dif.toFixed(2);
+    ld.vicmsdeferred = dif.toFixed(2);            // campo novo da NT 2020.005 (mesmo valor do Dif)
     ld.vicms = round2(op - dif).toFixed(2);       // vICMS    (regra 353: Op - Dif)
     ld.difal = 0;
     if (cBenef) {
