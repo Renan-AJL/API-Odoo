@@ -95,12 +95,12 @@ var cfgHom = { serie: '100', tpAmb: '2', natOp: 'Venda de Mercadoria', mod: '55'
 console.log('== 1. resolveCbsParams — NOVO DEFAULT v1.2.101: premissa AJL em homologação SEM env ==');
 limpaEnv();
 var p = resolveCbsParams({});
-chk(p.modo === 'ajl2027' && p.pCBS === 10.5 && p.pIBSUF === 0.05 && p.pIBSMun === 0.05, '1.1 NOVO DEFAULT (homologação): ajl2027 ativo SEM env — o env foi esquecido 2x (NF 75682 saiu 0,9%)');
-chk(p.pisCofinsSubstituidos === true, '1.2 PIS/COFINS substituídos (CST 08) no default de homologação — CBS os substitui (LC 214/25)');
+chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0, '1.1 ROLLBACK 19/12 (Marcus: emissão normal pré-CBS): modo ajl2027 NÃO é mais default — sem env sai o comportamento 2026 (0,9% + PIS/COFINS reais)');
+chk(p.pisCofinsSubstituidos === false, '1.2 PIS/COFINS reais mantidos no default (cálculo CBS desligado)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
 p = resolveCbsParams({});
-chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.pisCofinsSubstituidos === false, '1.3 ESCAPE HATCH: NFE_CBS_MODO=padrao volta ao 2026 (0,9% + PIS/COFINS mantidos)');
-chk(p.homolog === true, '1.4 sem SIEG_TP_AMB assume homologação (default seguro do emissor)');
+chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.pisCofinsSubstituidos === false, '1.3 NFE_CBS_MODO=padrao: idem (comportamento 2026 explícito)');
+chk(p.homolog === false, '1.4 ROLLBACK: sem SIEG_TP_AMB o default do tpAmb voltou a ser PRODUÇÃO (1) — para testes em homologação, setar SIEG_TP_AMB=2');
 
 console.log('== 2. resolveCbsParams — modo ajl2027 + trava de produção ==');
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
@@ -115,7 +115,7 @@ p = resolveCbsParams({});
 chk(p.modo === 'ajl2027', '2.4 modo case-insensitive/trim (AJL2027)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'lixo';
 p = resolveCbsParams({});
-chk(p.modo === 'ajl2027' && p.pCBS === 10.5, '2.5 modo desconhecido em homologação → premissa ajl2027 (default v1.2.101)');
+chk(p.modo === '' && p.pCBS === 0.9, '2.5 ROLLBACK: modo desconhecido ("lixo") → comportamento 2026 (ajl2027 só com env explícito)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'PADRAO';
 p = resolveCbsParams({});
 chk(p.modo === '' && p.pCBS === 0.9, '2.5b PADRAO case-insensitive → escape hatch (2026)');
@@ -127,10 +127,10 @@ p = resolveCbsParams({ pCBS: '8.88', tpAmb: '2' });
 chk(p.pCBS === 8.88, '2.7 cfg.pCBS explícito vence (chamador tem prioridade)');
 
 console.log('== 3. calcIbsCbsItem — EXEMPLO DA PREMISSA (1000 / ICMS 12% / base 880) ==');
-limpaEnv();
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
 var item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
 chk(item.vBC === '880.00', '3.1 base CBS = vProd − vICMS (PIS/COFINS substituídos) = 880,00', item.vBC);
-chk(item.vCBS === '92.40' && item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.2 NOVO DEFAULT: premissa 92,40 / 0,88 SEM env', 'vCBS=' + item.vCBS);
+chk(item.vCBS === '92.40' && item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.2 com NFE_CBS_MODO=ajl2027 explícito: premissa 92,40 / 0,88 (10,50%/0,05%/0,05% sobre 880)', 'vCBS=' + item.vCBS);
 chk(item.cst === '000' && item.cClassTrib === '000001', '3.3 CST 000 + cClassTrib 000001 (IT 2025.002 v1.71)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
 item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
