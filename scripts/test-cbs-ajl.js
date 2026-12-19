@@ -21,7 +21,10 @@
  * v1.2.101 (19/12/2026) — Marcus: "CBS substitui PIS/COFINS e nem está aparecendo na NF":
  *   - em HOMOLOGAÇÃO o modo ajl2027 é o DEFAULT (sem env — o env foi esquecido 2x e a
  *     NF 75682 saiu com CBS 0,9% e PIS 16,50/COFINS 76,00); escape hatch NFE_CBS_MODO=padrao;
- *   - PIS/COFINS OMITIDOS dos itens e zerados nos totais (vPIS/vCOFINS 0,00 no ICMSTot);
+ *   - PIS/COFINS como CST 08 "Sem incidência" (PISNT/COFINSNT, SEM valores) e totais
+ *     vPIS/vCOFINS 0,00 no ICMSTot — v1.2.102: a omissão total foi revertida pela
+ *     rejeição 745 REAL ("NF-e sem grupo do PIS", NF 75683): em 2026 o grupo é
+ *     obrigatório; a substituição pela CBS é representada pelo CST 08;
  *   - base da CBS = vProd − vICMS (PIS/COFINS ignorados mesmo se a linha os trouxer);
  *   - DANFE passa a exibir BASE IBS/CBS | VALOR IBS | VALOR CBS | TOTAL C/ IBS+CBS (vNFTot);
  *   - PRODUÇÃO (tpAmb=1) INTACTA: 0,9%/0,1% + PIS/COFINS mantidos.
@@ -74,10 +77,10 @@ console.log('== 1. resolveCbsParams — NOVO DEFAULT v1.2.101: premissa AJL em h
 limpaEnv();
 var p = resolveCbsParams({});
 chk(p.modo === 'ajl2027' && p.pCBS === 10.5 && p.pIBSUF === 0.05 && p.pIBSMun === 0.05, '1.1 NOVO DEFAULT (homologação): ajl2027 ativo SEM env — o env foi esquecido 2x (NF 75682 saiu 0,9%)');
-chk(p.pisCofinsOmitidos === true, '1.2 PIS/COFINS OMITIDOS no default de homologação (CBS substitui — LC 214/25)');
+chk(p.pisCofinsSubstituidos === true, '1.2 PIS/COFINS substituídos (CST 08) no default de homologação — CBS os substitui (LC 214/25)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
 p = resolveCbsParams({});
-chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.pisCofinsOmitidos === false, '1.3 ESCAPE HATCH: NFE_CBS_MODO=padrao volta ao 2026 (0,9% + PIS/COFINS mantidos)');
+chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.pisCofinsSubstituidos === false, '1.3 ESCAPE HATCH: NFE_CBS_MODO=padrao volta ao 2026 (0,9% + PIS/COFINS mantidos)');
 chk(p.homolog === true, '1.4 sem SIEG_TP_AMB assume homologação (default seguro do emissor)');
 
 console.log('== 2. resolveCbsParams — modo ajl2027 + trava de produção ==');
@@ -141,7 +144,8 @@ chk(xml.indexOf('<vIBS>0.88</vIBS>') > 0, '4.9 item: vIBS = 0,88 (UB54a: soma UF
 chk(xml.indexOf('<vBCIBSCBS>880.00</vBCIBSCBS>') > 0, '4.10 IBSCBSTot: vBCIBSCBS = 880,00');
 chk((xml.match(/<vCBS>92.40<\/vCBS>/g) || []).length === 2, '4.11 vCBS 92,40 no item E no IBSCBSTot (W56-10: total = soma dos itens)', '2 ocorrências');
 chk(xml.indexOf('<vIBS>0.88</vIBS>') > 0 && (xml.match(/<vIBS>0\.88<\/vIBS>/g) || []).length === 2, '4.12 vIBS 0,88 no item E no IBSCBSTot (W47-10)');
-chk(xml.indexOf('<PIS>') === -1 && xml.indexOf('<COFINS>') === -1, '4.13 PIS/COFINS OMITIDOS dos itens — CBS os substitui (premissa Marcus, LC 214/25)');
+chk(xml.indexOf('<PIS><PISNT><CST>08</CST></PISNT></PIS>') > 0 && xml.indexOf('<COFINS><COFINSNT><CST>08</CST></COFINSNT></COFINS>') > 0, '4.13 PIS/COFINS CST 08 Sem incidência — grupo PRESENTE (rejeição 745 NF 75683) e SEM valores (CBS substitui)');
+chk(xml.indexOf('<PISNT><CST>08</CST><vBC>') === -1 && xml.indexOf('<COFINSNT><CST>08</CST><vBC>') === -1, '4.13b PISNT/COFINSNT sem campos de valor (substituição pela CBS — nada de PIS/COFINS devido)');
 chk(xml.indexOf('<vPIS>0.00</vPIS>') > 0 && xml.indexOf('<vCOFINS>0.00</vCOFINS>') > 0, '4.14 ICMSTot mantém as TAGS vPIS/vCOFINS com 0,00 (W12/W13 obrigatórias no XSD, valores zerados)');
 chk(xml.indexOf('<tpAmb>2</tpAmb>') > 0, '4.15 tpAmb=2 (homologação)');
 chk(xml.indexOf('indTransicao408') === -1, '4.16 SEM indTransicao408 (exige pCBS=0 — não serve para a premissa de 10,50%)');

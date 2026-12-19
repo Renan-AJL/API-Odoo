@@ -135,7 +135,7 @@ function calcIcmsUfDestItem(line, company, partner, cfg, indIEDest) {
  * Gera bloco de impostos por item — dinâmico baseado nos dados reais do Odoo
  * Suporta: ICMS (Simples Nacional CSOSN / Regime Normal CST), PIS, COFINS
  */
-function xmlImpostoItem(line, crt, ibsInfo, difal, semPisCofins) {
+function xmlImpostoItem(line, crt, ibsInfo, difal, cbsSubstitui) {
   const csosn  = line.csosn  || '';
   const cstIcms = line.cst_icms || '';
   const orig   = line.orig   || '0';
@@ -287,12 +287,17 @@ function xmlImpostoItem(line, crt, ibsInfo, difal, semPisCofins) {
   }
 
   // --- PIS ---
-  // 19/12/2026 (modo ajl2027): a CBS SUBSTITUI PIS/COFINS (LC 214/25, vigencia 2027)
-  // — os grupos NAO sao emitidos (opcional no XSD PL_010i; os totais vPIS/vCOFINS
-  // vao 0,00 no ICMSTot). Producao/2026: mantidos como hoje.
-  // PISAliq: CST 01,02,03 | PISNT: CST 04,05,06,07,08,09 | PISOutr: CST 49,50,51,52,53,54,55,56,60-75,98,99
+  // 19/12/2026 (rejeição 745 real na NF 75683): "NF-e sem grupo do PIS" — em 2026
+  // (transição) o grupo PIS/COFINS é OBRIGATÓRIO na NF-e, não pode ser omitido.
+  // No modo ajl2027 (premissa: a CBS SUBSTITUI PIS/COFINS — LC 214/25, vigência 2027)
+  // o grupo é emitido como CST 08 "Sem incidência da contribuição" via PISNT/COFINSNT:
+  // presente para o validador, SEM qualquer campo de valor (totais vPIS/vCOFINS 0,00).
+  // Produção/2026: mantidos como hoje (CST da linha).
+  // PISAliq: CST 01,02,03 | PISNT: CST 04,05,06,07,08,09 | PISOutr: CST 49,50,51,...
   let pisBlock = '';
-  if (!semPisCofins) {
+  if (cbsSubstitui) {
+    pisBlock = `<PIS><PISNT><CST>08</CST></PISNT></PIS>`;
+  } else {
   const pisCstNum = String(cstPis).replace(/\D/g, '');
   if (['04','05','06','07','08','09'].includes(pisCstNum)) {
     pisBlock = `<PIS><PISNT><CST>${cstPis}</CST></PISNT></PIS>`;
@@ -305,8 +310,10 @@ function xmlImpostoItem(line, crt, ibsInfo, difal, semPisCofins) {
 
   // --- COFINS ---
   let cofinsBlock = '';
-  if (!semPisCofins) {
-  // COFINSAliq: CST 01,02,03 | COFINSNT: CST 04,05,06,07,08,09 | COFINSOutr: CST 49,50,51,52,53,54,55,56,60-75,98,99
+  if (cbsSubstitui) {
+    cofinsBlock = `<COFINS><COFINSNT><CST>08</CST></COFINSNT></COFINS>`;
+  } else {
+  // COFINSAliq: CST 01,02,03 | COFINSNT: CST 04,05,06,07,08,09 | COFINSOutr: CST 49,50,51,...
   const cofCstNum = String(cstCof).replace(/\D/g, '');
   if (['04','05','06','07','08','09'].includes(cofCstNum)) {
     cofinsBlock = `<COFINS><COFINSNT><CST>${cstCof}</CST></COFINSNT></COFINS>`;
@@ -360,7 +367,9 @@ function xmlImpostoItem(line, crt, ibsInfo, difal, semPisCofins) {
  *                 (vProd − vICMS) com IBS 2027 (UF 0,05% + Mun 0,05%, art. 344 da
  *                 LC 214/25). pCBS 10,50% = aliquota de referencia da CBS em 2027
  *                 (Resolucao Senado nº 61/2026, aprovada em 09/12/2026). PIS/COFINS
- *                 sao OMITIDOS do XML (a CBS os SUBSTITUI — vigencia 2027).
+ *                 vao como CST 08 "Sem incidência" (PISNT/COFINSNT, sem valores) —
+ *                 a CBS os SUBSTITUI (vigência 2027); o grupo é obrigatório em 2026
+ *                 (rejeição 745 "NF-e sem grupo do PIS" — NF 75683).
  *                 Lastro na NT 2025.002 v1.61: UB56-10 Excecao 6 ("Em Homologacao,
  *                 em 2026, aceitar tambem a aliquota da CBS de 2027 para testes"),
  *                 UB18-10 Excecao 3 e UB37-10 Excecao 3 (IBS UF/Mun 2027: 0,05%).
@@ -398,7 +407,7 @@ function resolveCbsParams(cfg) {
   const pIBSUF  = parseFloat(cfg.pIBSUF  != null ? cfg.pIBSUF  : (process.env.NFE_P_IBS_UF  || defs.pIBSUF));
   const pIBSMun = parseFloat(cfg.pIBSMun != null ? cfg.pIBSMun : (process.env.NFE_P_IBS_MUN || defs.pIBSMun));
   const pCBS    = parseFloat(cfg.pCBS    != null ? cfg.pCBS    : (process.env.NFE_P_CBS     || defs.pCBS));
-  return { modo: modoAtivo ? 'ajl2027' : '', modoSolicitado: modo, homolog: homolog, pIBSUF: pIBSUF, pIBSMun: pIBSMun, pCBS: pCBS, pisCofinsOmitidos: modoAtivo };
+  return { modo: modoAtivo ? 'ajl2027' : '', modoSolicitado: modo, homolog: homolog, pIBSUF: pIBSUF, pIBSMun: pIBSMun, pCBS: pCBS, pisCofinsSubstituidos: modoAtivo };
 }
 
 /**
@@ -732,14 +741,14 @@ ${xmlEndereco(partner, 'enderDest')}
   // === det (items) ===
   const ibsTot = { vBC: 0, vIBSUF: 0, vIBSMun: 0, vIBS: 0, vCBS: 0 };
   const _cbsResolvido = resolveCbsParams(cfg);
-  const semPisCofins = !!(ibsCbsAtivo && _cbsResolvido.modo === 'ajl2027' && _cbsResolvido.pisCofinsOmitidos);
+  const cbsSubstitui = !!(ibsCbsAtivo && _cbsResolvido.modo === 'ajl2027' && _cbsResolvido.pisCofinsSubstituidos);
   console.log('[NFE-XML] [CBS/IBS] modo=%s (solicitado=%s) | tpAmb=%s | pCBS=%s pIBSUF=%s pIBSMun=%s | vBC = vProd - vICMS%s | CST=%s cClassTrib=%s',
     _cbsResolvido.modo || 'padrao', _cbsResolvido.modoSolicitado || '-', _cbsResolvido.homolog ? '2-homologacao' : '1-producao',
     _cbsResolvido.pCBS, _cbsResolvido.pIBSUF, _cbsResolvido.pIBSMun,
-    semPisCofins ? ' (ajl2027: PIS/COFINS omitidos)' : ' - vPIS - vCOFINS',
+    cbsSubstitui ? ' (ajl2027: PIS/COFINS CST 08 sem incidência)' : ' - vPIS - vCOFINS',
     String(cfg.cstIBSCBS || '000'), String(cfg.cClassTrib || '000001'));
-  if (semPisCofins) {
-    console.log('[NFE-XML] [CBS/IBS] PIS/COFINS OMITIDOS dos itens e zerados nos totais — CBS os substitui (LC 214/25, vigencia 2027; premissa AJL dez/2026)');
+  if (cbsSubstitui) {
+    console.log('[NFE-XML] [CBS/IBS] PIS/COFINS como CST 08 (sem incidência — substituídos pela CBS) e totais 0,00 — grupo obrigatório em 2026 (rejeição 745 NF 75683)');
   }
   // DIFAL (cStat 694): acumuladores dos totais vFCPUFDest/vICMSUFDest/vICMSUFRemet do ICMSTot
   let vFCPUFDest_total = 0, vICMSUFDest_total = 0, vICMSUFRemet_total = 0;
@@ -784,7 +793,7 @@ ${xmlEndereco(partner, 'enderDest')}
         <qTrib>${num3(line.qty)}</qTrib>
         <vUnTrib>${num4(line.price_unit)}</vUnTrib>
         <indTot>1</indTot>
-      </prod>${xmlImpostoItem(line, company.crt || '1', ibsItem, difalItem, semPisCofins)}${ibsItem ? `
+      </prod>${xmlImpostoItem(line, company.crt || '1', ibsItem, difalItem, cbsSubstitui)}${ibsItem ? `
       <vItem>${vProd}</vItem>` : ''}
     </det>`;
   });
@@ -801,10 +810,10 @@ ${xmlEndereco(partner, 'enderDest')}
     vICMS_total += round2(parseFloat(line.vicms || 0));
     vBCST_total += round2(parseFloat(line.vbcst || 0));
     vICMSST_total += round2(parseFloat(line.vicmsst || 0));
-    // Modo ajl2027: PIS/COFINS omitidos dos itens → totais 0,00 (CBS substitui;
-    // ICMSTot exige as TAGS vPIS/vCOFINS, mas o valor segue a soma dos itens = 0).
-    vPIS_total += semPisCofins ? 0 : round2(parseFloat(line.vpis || 0));
-    vCOFINS_total += semPisCofins ? 0 : round2(parseFloat(line.vcofins || 0));
+    // Modo ajl2027: itens PIS/COFINS CST 08 (sem valores — CBS substitui) → totais 0,00
+    // (ICMSTot exige as TAGS vPIS/vCOFINS; valor segue a soma dos itens = 0).
+    vPIS_total += cbsSubstitui ? 0 : round2(parseFloat(line.vpis || 0));
+    vCOFINS_total += cbsSubstitui ? 0 : round2(parseFloat(line.vcofins || 0));
     vIPI_total += round2(parseFloat(line.vipi || 0));
   });
 
