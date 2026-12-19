@@ -18,6 +18,14 @@
  *   - CST 000 (ind_gIBSCBS=1) + cClassTrib 000001 (tabela IT 2025.002 v1.71);
  *   - vItem/vNFTot/IBSCBSTot já emitidos (v1.2.59+, autorizados em produção — XML 75676).
  *
+ * v1.2.101 (19/12/2026) — Marcus: "CBS substitui PIS/COFINS e nem está aparecendo na NF":
+ *   - em HOMOLOGAÇÃO o modo ajl2027 é o DEFAULT (sem env — o env foi esquecido 2x e a
+ *     NF 75682 saiu com CBS 0,9% e PIS 16,50/COFINS 76,00); escape hatch NFE_CBS_MODO=padrao;
+ *   - PIS/COFINS OMITIDOS dos itens e zerados nos totais (vPIS/vCOFINS 0,00 no ICMSTot);
+ *   - base da CBS = vProd − vICMS (PIS/COFINS ignorados mesmo se a linha os trouxer);
+ *   - DANFE passa a exibir BASE IBS/CBS | VALOR IBS | VALOR CBS | TOTAL C/ IBS+CBS (vNFTot);
+ *   - PRODUÇÃO (tpAmb=1) INTACTA: 0,9%/0,1% + PIS/COFINS mantidos.
+ *
  * Execução: node scripts/test-cbs-ajl.js
  */
 var path = require('path');
@@ -62,12 +70,15 @@ var order = { name: 'TESTE-CBS', number: '88888', date_order: '2026-12-19T12:00:
 var pagamentos = [{ indPag: '0', tPag: '15', vPag: '1000.00' }];
 var cfgHom = { serie: '100', tpAmb: '2', natOp: 'Venda de Mercadoria', mod: '55' };
 
-console.log('== 1. resolveCbsParams — padrão (envs limpos) ==');
+console.log('== 1. resolveCbsParams — NOVO DEFAULT v1.2.101: premissa AJL em homologação SEM env ==');
 limpaEnv();
 var p = resolveCbsParams({});
-chk(p.modo === '' && p.modoSolicitado === '', '1.1 modo padrão (sem NFE_CBS_MODO)');
-chk(p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0, '1.2 alíquotas padrão 2026: pCBS 0,90 | IBSUF 0,10 | IBSMun 0,00');
-chk(p.homolog === true, '1.3 sem SIEG_TP_AMB assume homologação (default seguro do emissor)');
+chk(p.modo === 'ajl2027' && p.pCBS === 10.5 && p.pIBSUF === 0.05 && p.pIBSMun === 0.05, '1.1 NOVO DEFAULT (homologação): ajl2027 ativo SEM env — o env foi esquecido 2x (NF 75682 saiu 0,9%)');
+chk(p.pisCofinsOmitidos === true, '1.2 PIS/COFINS OMITIDOS no default de homologação (CBS substitui — LC 214/25)');
+limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
+p = resolveCbsParams({});
+chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.pisCofinsOmitidos === false, '1.3 ESCAPE HATCH: NFE_CBS_MODO=padrao volta ao 2026 (0,9% + PIS/COFINS mantidos)');
+chk(p.homolog === true, '1.4 sem SIEG_TP_AMB assume homologação (default seguro do emissor)');
 
 console.log('== 2. resolveCbsParams — modo ajl2027 + trava de produção ==');
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
@@ -82,7 +93,10 @@ p = resolveCbsParams({});
 chk(p.modo === 'ajl2027', '2.4 modo case-insensitive/trim (AJL2027)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'lixo';
 p = resolveCbsParams({});
-chk(p.modo === '' && p.pCBS === 0.9, '2.5 modo desconhecido é ignorado (padrão)');
+chk(p.modo === 'ajl2027' && p.pCBS === 10.5, '2.5 modo desconhecido em homologação → premissa ajl2027 (default v1.2.101)');
+limpaEnv(); process.env.NFE_CBS_MODO = 'PADRAO';
+p = resolveCbsParams({});
+chk(p.modo === '' && p.pCBS === 0.9, '2.5b PADRAO case-insensitive → escape hatch (2026)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_P_CBS = '9.99';
 p = resolveCbsParams({});
 chk(p.pCBS === 9.99, '2.6 env NFE_P_CBS explícito vence o default do modo');
@@ -93,15 +107,20 @@ chk(p.pCBS === 8.88, '2.7 cfg.pCBS explícito vence (chamador tem prioridade)');
 console.log('== 3. calcIbsCbsItem — EXEMPLO DA PREMISSA (1000 / ICMS 12% / base 880) ==');
 limpaEnv();
 var item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
-chk(item.vBC === '880.00', '3.1 base CBS = vProd − vICMS − vPIS − vCOFINS = 880,00', item.vBC);
-chk(item.vCBS === '7.92' && item.vIBSUF === '0.88' && item.vIBSMun === '0.00' && item.vIBS === '0.88', '3.2 padrão 2026 intacto: vCBS 7,92 | IBSUF 0,88 | IBSMun 0,00', 'vCBS=' + item.vCBS);
+chk(item.vBC === '880.00', '3.1 base CBS = vProd − vICMS (PIS/COFINS substituídos) = 880,00', item.vBC);
+chk(item.vCBS === '92.40' && item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.2 NOVO DEFAULT: premissa 92,40 / 0,88 SEM env', 'vCBS=' + item.vCBS);
 chk(item.cst === '000' && item.cClassTrib === '000001', '3.3 CST 000 + cClassTrib 000001 (IT 2025.002 v1.71)');
+limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
+item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
+chk(item.vBC === '880.00' && item.vCBS === '7.92' && item.vIBSUF === '0.88' && item.vIBSMun === '0.00', '3.4 escape hatch padrao: vCBS 7,92 | IBSUF 0,88 | IBSMun 0,00 (2026 intacto)', 'vCBS=' + item.vCBS);
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
 item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
-chk(item.vBC === '880.00', '3.4 base 880,00 mantida no modo ajl2027');
-chk(item.pCBS === '10.5000' && item.vCBS === '92.40', '3.5 PREMISSA: vCBS = 880 × 10,50% = 92,40', item.vCBS);
+chk(item.pCBS === '10.5000' && item.vCBS === '92.40', '3.5 PREMISSA (modo explícito): vCBS = 880 × 10,50% = 92,40', item.vCBS);
 chk(item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.6 IBS 2027: 0,44 (UF) + 0,44 (Mun) = 0,88');
 chk(item.modoCbs === 'ajl2027', '3.7 modoCbs propagado no item');
+var linhaPisReal = Object.assign({}, linhaInbraell()[0], { vpis: '16.50', ppis: '1.65', vcofins: '76.00', pcofins: '7.60' });
+item = calcIbsCbsItem(linhaPisReal, 1000, { tpAmb: '2' });
+chk(item.vBC === '880.00' && item.vCBS === '92.40', '3.8 linha com PIS/COFINS REAIS (16,50/76,00): base segue 880,00 — PIS/COFINS IGNORADOS no modo ajl2027', item.vBC);
 
 console.log('== 4. XML completo ajl2027 (homologação) — conferência da composição ==');
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
@@ -122,8 +141,8 @@ chk(xml.indexOf('<vIBS>0.88</vIBS>') > 0, '4.9 item: vIBS = 0,88 (UB54a: soma UF
 chk(xml.indexOf('<vBCIBSCBS>880.00</vBCIBSCBS>') > 0, '4.10 IBSCBSTot: vBCIBSCBS = 880,00');
 chk((xml.match(/<vCBS>92.40<\/vCBS>/g) || []).length === 2, '4.11 vCBS 92,40 no item E no IBSCBSTot (W56-10: total = soma dos itens)', '2 ocorrências');
 chk(xml.indexOf('<vIBS>0.88</vIBS>') > 0 && (xml.match(/<vIBS>0\.88<\/vIBS>/g) || []).length === 2, '4.12 vIBS 0,88 no item E no IBSCBSTot (W47-10)');
-chk(xml.indexOf('<PIS><PISAliq><CST>01</CST><vBC>1000.00</vBC><pPIS>0.00</pPIS><vPIS>0.00</vPIS></PISAliq></PIS>') > 0, '4.13 PIS CST 01 mantido (transição — substituição efetiva do PIS/COFINS pela CBS é em 2027)');
-chk(xml.indexOf('<vCOFINS>0.00</vCOFINS>') > 0, '4.14 COFINS CST 01 mantido (vCOFINS 0,00 como em produção hoje)');
+chk(xml.indexOf('<PIS>') === -1 && xml.indexOf('<COFINS>') === -1, '4.13 PIS/COFINS OMITIDOS dos itens — CBS os substitui (premissa Marcus, LC 214/25)');
+chk(xml.indexOf('<vPIS>0.00</vPIS>') > 0 && xml.indexOf('<vCOFINS>0.00</vCOFINS>') > 0, '4.14 ICMSTot mantém as TAGS vPIS/vCOFINS com 0,00 (W12/W13 obrigatórias no XSD, valores zerados)');
 chk(xml.indexOf('<tpAmb>2</tpAmb>') > 0, '4.15 tpAmb=2 (homologação)');
 chk(xml.indexOf('indTransicao408') === -1, '4.16 SEM indTransicao408 (exige pCBS=0 — não serve para a premissa de 10,50%)');
 chk(xml.indexOf('<xNome>NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL</xNome>') > 0, '4.17 dest.xNome = texto padrão SEFAZ em tpAmb=2 (cStat 598 — caso NF 75682)');
@@ -141,6 +160,8 @@ var xmlPadrao = gerarXmlNFe({
 chk(xmlPadrao.indexOf('<pCBS>0.9000</pCBS><vCBS>7.92</vCBS>') > 0, '5.1 produção sem envs: pCBS 0,90 → vCBS 7,92 (comportamento atual)');
 chk(xmlPadrao.indexOf('<vNFTot>1008.80</vNFTot>') > 0, '5.2 vNFTot = 1000 + 0,88 + 7,92 = 1.008,80 (atual)');
 chk(xmlPadrao.indexOf('<tpAmb>1</tpAmb>') > 0, '5.3 tpAmb=1');
+chk(xmlPadrao.indexOf('<PIS>') > 0 && xmlPadrao.indexOf('<COFINS>') > 0, '5.4 produção: PIS/COFINS PRESENTES no item (comportamento atual mantido)');
+chk(xmlPadrao.indexOf('<vPIS>0.00</vPIS>') > 0, '5.5 produção: totais vPIS reais das linhas (0,00 nesta linha de teste)');
 fs.writeFileSync('/tmp/nfe_cbs_padrao.xml', xmlPadrao);
 
 console.log('== 6. Regressão — NFE_IBSCBS=false remove o grupo (modo "off" p/ ver rejeição 1115 em homologação) ==');
@@ -152,6 +173,7 @@ var xmlSem = gerarXmlNFe({
 });
 chk(xmlSem.indexOf('<IBSCBS>') === -1 && xmlSem.indexOf('<IBSCBSTot>') === -1 && xmlSem.indexOf('<vNFTot>') === -1, '6.1 sem IBSCBS/vItem/IBSCBSTot/vNFTot quando NFE_IBSCBS=false');
 chk(xmlSem.indexOf('<vNF>1000.00</vNF>') > 0, '6.2 vNF segue 1000,00');
+chk(xmlSem.indexOf('<PIS>') > 0 && xmlSem.indexOf('<COFINS>') > 0, '6.3 IBSCBS off: PIS/COFINS mantidos (a omissão só vale com IBSCBS ativo)');
 
 console.log('== 7. cStat 598 — xNome do destinatário por ambiente ==');
 chk(xmlPadrao.indexOf('<xNome>INBRAELL INDUSTRIA BRASILEIRA DE ELETROCALHAS LTDA</xNome>') > 0, '7.1 produção (tpAmb=1): nome REAL do cliente no dest (comportamento atual mantido)');

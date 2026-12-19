@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
     res.json({
       success: true,
       service: 'odoo-middleware-unified',
-      version: '1.2.100-nfe-598-homolog-xnome',
+      version: '1.2.101-cbs-default-homolog',
       status: 'healthy',
       timestamp: new Date().toISOString(),
       modules: {
@@ -39,6 +39,12 @@ router.get('/', async (req, res) => {
           base_url: config.tudoentregue.baseUrl,
           app_key: config.tudoentregue.appKey ? '***' + config.tudoentregue.appKey.slice(-4) : 'N/A',
           auto_sync: (config.isTeConfigured && config.odoo.enabled) ? 'ATIVO' : 'DESATIVADO',
+        },
+        nfe_cbs: {
+          // 19/12/2026: modo IBS/CBS vigente na emissão (premissa AJL em homologação)
+          modo: require('../services/sieg-nfe-xml').resolveCbsParams({}).modo || 'padrao-2026',
+          tpAmb: process.env.SIEG_TP_AMB || '2 (default)',
+          escape_hatch: 'NFE_CBS_MODO=padrao volta às alíquotas 2026 + PIS/COFINS',
         },
       },
       rate_limit: config.rateLimitPerMinute + ' req/min',

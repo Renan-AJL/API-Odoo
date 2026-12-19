@@ -135,7 +135,7 @@ function calcIcmsUfDestItem(line, company, partner, cfg, indIEDest) {
  * Gera bloco de impostos por item — dinâmico baseado nos dados reais do Odoo
  * Suporta: ICMS (Simples Nacional CSOSN / Regime Normal CST), PIS, COFINS
  */
-function xmlImpostoItem(line, crt, ibsInfo, difal) {
+function xmlImpostoItem(line, crt, ibsInfo, difal, semPisCofins) {
   const csosn  = line.csosn  || '';
   const cstIcms = line.cst_icms || '';
   const orig   = line.orig   || '0';
@@ -287,8 +287,12 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
   }
 
   // --- PIS ---
+  // 19/12/2026 (modo ajl2027): a CBS SUBSTITUI PIS/COFINS (LC 214/25, vigencia 2027)
+  // — os grupos NAO sao emitidos (opcional no XSD PL_010i; os totais vPIS/vCOFINS
+  // vao 0,00 no ICMSTot). Producao/2026: mantidos como hoje.
   // PISAliq: CST 01,02,03 | PISNT: CST 04,05,06,07,08,09 | PISOutr: CST 49,50,51,52,53,54,55,56,60-75,98,99
   let pisBlock = '';
+  if (!semPisCofins) {
   const pisCstNum = String(cstPis).replace(/\D/g, '');
   if (['04','05','06','07','08','09'].includes(pisCstNum)) {
     pisBlock = `<PIS><PISNT><CST>${cstPis}</CST></PISNT></PIS>`;
@@ -297,10 +301,12 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
   } else {
     pisBlock = `<PIS><PISOutr><CST>${cstPis}</CST><vBC>${vBCPis}</vBC><pPIS>${pPis}</pPIS><vPIS>${vPIS}</vPIS></PISOutr></PIS>`;
   }
+  }
 
   // --- COFINS ---
-  // COFINSAliq: CST 01,02,03 | COFINSNT: CST 04,05,06,07,08,09 | COFINSOutr: CST 49,50,51,52,53,54,55,56,60-75,98,99
   let cofinsBlock = '';
+  if (!semPisCofins) {
+  // COFINSAliq: CST 01,02,03 | COFINSNT: CST 04,05,06,07,08,09 | COFINSOutr: CST 49,50,51,52,53,54,55,56,60-75,98,99
   const cofCstNum = String(cstCof).replace(/\D/g, '');
   if (['04','05','06','07','08','09'].includes(cofCstNum)) {
     cofinsBlock = `<COFINS><COFINSNT><CST>${cstCof}</CST></COFINSNT></COFINS>`;
@@ -308,6 +314,7 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
     cofinsBlock = `<COFINS><COFINSAliq><CST>${cstCof}</CST><vBC>${vBCCof}</vBC><pCOFINS>${pCofins}</pCOFINS><vCOFINS>${vCOFINS}</vCOFINS></COFINSAliq></COFINS>`;
   } else {
     cofinsBlock = `<COFINS><COFINSOutr><CST>${cstCof}</CST><vBC>${vBCCof}</vBC><pCOFINS>${pCofins}</pCOFINS><vCOFINS>${vCOFINS}</vCOFINS></COFINSOutr></COFINS>`;
+  }
   }
 
   // --- IPI ---
@@ -349,29 +356,41 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
  * Resolve as aliquotas IBS/CBS conforme o modo de teste da Reforma (AJL dez/2026).
  *
  * NFE_CBS_MODO (ou cfg.cbsModo):
- *   '' (padrao) — comportamento atual: pCBS 0,9% | pIBSUF 0,1% | pIBSMun 0%
- *                 (aliquotas de teste de 2025/2026 — arts. 343/346 da LC 214/25;
- *                 UB56-10 / UB18-10 / UB37-10 da NT 2025.002 v1.61)
  *   'ajl2027'   — premissa do teste AJL (homologacao, dez/2026): CBS 10,50% sobre
- *                 (vProd − vICMS − vPIS − vCOFINS) com IBS 2027 (UF 0,05% + Mun 0,05%,
- *                 art. 344 da LC 214/25). pCBS 10,50% = aliquota de referencia da CBS
- *                 em 2027 (Resolucao Senado nº 61/2026, aprovada em 09/12/2026).
- *                 Lastro na NT 2025.002 v1.61: UB56-10 Excecao 6 ("Em Homologacao, em
- *                 2026, aceitar tambem a aliquota da CBS de 2027 para testes"),
+ *                 (vProd − vICMS) com IBS 2027 (UF 0,05% + Mun 0,05%, art. 344 da
+ *                 LC 214/25). pCBS 10,50% = aliquota de referencia da CBS em 2027
+ *                 (Resolucao Senado nº 61/2026, aprovada em 09/12/2026). PIS/COFINS
+ *                 sao OMITIDOS do XML (a CBS os SUBSTITUI — vigencia 2027).
+ *                 Lastro na NT 2025.002 v1.61: UB56-10 Excecao 6 ("Em Homologacao,
+ *                 em 2026, aceitar tambem a aliquota da CBS de 2027 para testes"),
  *                 UB18-10 Excecao 3 e UB37-10 Excecao 3 (IBS UF/Mun 2027: 0,05%).
+ *   '' / 'padrao' / 'off' / '2026' — comportamento 2026: pCBS 0,9% | pIBSUF 0,1% |
+ *                 pIBSMun 0% + PIS/COFINS mantidos (arts. 343/346 da LC 214/25;
+ *                 UB56-10 / UB18-10 / UB37-10 da NT 2025.002 v1.61).
+ *
+ * DEFAULT 19/12/2026: em HOMOLOGACAO (tpAmb=2) o modo 'ajl2027' e o PADRAO —
+ * nao depende mais do env (o env foi esquecido 2x e a NF 75682 saiu com CBS 0,9%
+ * e PIS 16,50/COFINS 76,00 em vez da premissa). Escape hatch para testes 2026:
+ * NFE_CBS_MODO=padrao (ou cfg.cbsModo='padrao').
  *
  * SEGURANCA (rollback): em PRODUCAO (SIEG_TP_AMB=1) o modo 'ajl2027' e IGNORADO —
  * a UB56-10 exige pCBS 0,9% em documentos de 2025/2026 (rejeicao 1037), entao segue
- * com as aliquotas padrao. Env explicito (NFE_P_CBS / NFE_P_IBS_UF / NFE_P_IBS_MUN)
- * sempre vence os defaults do modo.
+ * com as aliquotas padrao E PIS/COFINS INTACTOS. Env explicito (NFE_P_CBS /
+ * NFE_P_IBS_UF / NFE_P_IBS_MUN) sempre vence os defaults do modo.
  */
 function resolveCbsParams(cfg) {
   const modo = String(cfg.cbsModo != null ? cfg.cbsModo : (process.env.NFE_CBS_MODO || '')).trim().toLowerCase();
   const tpAmb = String(cfg.tpAmb != null ? cfg.tpAmb : (process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '2'));
   const homolog = tpAmb === '2';
-  const modoAtivo = modo === 'ajl2027' && homolog;
-  if (modo === 'ajl2027' && !homolog) {
-    console.log('[NFE-XML] [CBS] NFE_CBS_MODO=ajl2027 IGNORADO: SIEG_TP_AMB=1 (producao) — UB56-10 exige pCBS 0,9% em 2025/2026 (rejeicao 1037). Aliquotas padrao mantidas.');
+  let modoAtivo = false;
+  if (homolog) {
+    // Homologacao: premissa AJL (CBS 2027) por padrao; 'padrao'/'off'/'2026' desligam.
+    modoAtivo = !['padrao', 'off', '2026', '0'].includes(modo);
+  } else {
+    if (modo === 'ajl2027') {
+      console.log('[NFE-XML] [CBS] NFE_CBS_MODO=ajl2027 IGNORADO: SIEG_TP_AMB=1 (producao) — UB56-10 exige pCBS 0,9% em 2025/2026 (rejeicao 1037). Aliquotas padrao e PIS/COFINS mantidos.');
+    }
+    modoAtivo = false;
   }
   const defs = modoAtivo
     ? { pIBSUF: '0.05', pIBSMun: '0.05', pCBS: '10.50' }
@@ -379,7 +398,7 @@ function resolveCbsParams(cfg) {
   const pIBSUF  = parseFloat(cfg.pIBSUF  != null ? cfg.pIBSUF  : (process.env.NFE_P_IBS_UF  || defs.pIBSUF));
   const pIBSMun = parseFloat(cfg.pIBSMun != null ? cfg.pIBSMun : (process.env.NFE_P_IBS_MUN || defs.pIBSMun));
   const pCBS    = parseFloat(cfg.pCBS    != null ? cfg.pCBS    : (process.env.NFE_P_CBS     || defs.pCBS));
-  return { modo: modoAtivo ? 'ajl2027' : '', modoSolicitado: modo, homolog: homolog, pIBSUF: pIBSUF, pIBSMun: pIBSMun, pCBS: pCBS };
+  return { modo: modoAtivo ? 'ajl2027' : '', modoSolicitado: modo, homolog: homolog, pIBSUF: pIBSUF, pIBSMun: pIBSMun, pCBS: pCBS, pisCofinsOmitidos: modoAtivo };
 }
 
 /**
@@ -396,8 +415,11 @@ function calcIbsCbsItem(line, vProdNum, cfg) {
   const pIBSMun = cbs.pIBSMun;
   const pCBS    = cbs.pCBS;
   const vICMS   = parseFloat(line.vicms   || 0) || 0;
-  const vPIS    = parseFloat(line.vpis    || 0) || 0;
-  const vCOFINS = parseFloat(line.vcofins || 0) || 0;
+  // Modo ajl2027: a CBS SUBSTITUI PIS/COFINS (vigencia 2027) — mesmo que a linha
+  // chegue com PIS/COFINS calculados (fluxo padrao 1,65%/7,6%), a base da CBS
+  // considera 0 (premissa AJL: base = vProd − vICMS = 880 para a fatura de 1.000).
+  const vPIS    = cbs.modo === 'ajl2027' ? 0 : (parseFloat(line.vpis    || 0) || 0);
+  const vCOFINS = cbs.modo === 'ajl2027' ? 0 : (parseFloat(line.vcofins || 0) || 0);
   let base = vProdNum - vICMS - vPIS - vCOFINS;
   if (!(base > 0)) base = vProdNum;
   const vIBSUF  = round2(base * pIBSUF  / 100);
@@ -709,12 +731,15 @@ ${xmlEndereco(partner, 'enderDest')}
 
   // === det (items) ===
   const ibsTot = { vBC: 0, vIBSUF: 0, vIBSMun: 0, vIBS: 0, vCBS: 0 };
-  if (ibsCbsAtivo) {
-    const _cbs = resolveCbsParams(cfg);
-    console.log('[NFE-XML] [CBS/IBS] modo=%s (solicitado=%s) | tpAmb=%s | pCBS=%s pIBSUF=%s pIBSMun=%s | vBC = vProd - vICMS - vPIS - vCOFINS | CST=%s cClassTrib=%s',
-      _cbs.modo || 'padrao', _cbs.modoSolicitado || '-', _cbs.homolog ? '2-homologacao' : '1-producao',
-      _cbs.pCBS, _cbs.pIBSUF, _cbs.pIBSMun,
-      String(cfg.cstIBSCBS || '000'), String(cfg.cClassTrib || '000001'));
+  const _cbsResolvido = resolveCbsParams(cfg);
+  const semPisCofins = !!(ibsCbsAtivo && _cbsResolvido.modo === 'ajl2027' && _cbsResolvido.pisCofinsOmitidos);
+  console.log('[NFE-XML] [CBS/IBS] modo=%s (solicitado=%s) | tpAmb=%s | pCBS=%s pIBSUF=%s pIBSMun=%s | vBC = vProd - vICMS%s | CST=%s cClassTrib=%s',
+    _cbsResolvido.modo || 'padrao', _cbsResolvido.modoSolicitado || '-', _cbsResolvido.homolog ? '2-homologacao' : '1-producao',
+    _cbsResolvido.pCBS, _cbsResolvido.pIBSUF, _cbsResolvido.pIBSMun,
+    semPisCofins ? ' (ajl2027: PIS/COFINS omitidos)' : ' - vPIS - vCOFINS',
+    String(cfg.cstIBSCBS || '000'), String(cfg.cClassTrib || '000001'));
+  if (semPisCofins) {
+    console.log('[NFE-XML] [CBS/IBS] PIS/COFINS OMITIDOS dos itens e zerados nos totais — CBS os substitui (LC 214/25, vigencia 2027; premissa AJL dez/2026)');
   }
   // DIFAL (cStat 694): acumuladores dos totais vFCPUFDest/vICMSUFDest/vICMSUFRemet do ICMSTot
   let vFCPUFDest_total = 0, vICMSUFDest_total = 0, vICMSUFRemet_total = 0;
@@ -759,7 +784,7 @@ ${xmlEndereco(partner, 'enderDest')}
         <qTrib>${num3(line.qty)}</qTrib>
         <vUnTrib>${num4(line.price_unit)}</vUnTrib>
         <indTot>1</indTot>
-      </prod>${xmlImpostoItem(line, company.crt || '1', ibsItem, difalItem)}${ibsItem ? `
+      </prod>${xmlImpostoItem(line, company.crt || '1', ibsItem, difalItem, semPisCofins)}${ibsItem ? `
       <vItem>${vProd}</vItem>` : ''}
     </det>`;
   });
@@ -776,8 +801,10 @@ ${xmlEndereco(partner, 'enderDest')}
     vICMS_total += round2(parseFloat(line.vicms || 0));
     vBCST_total += round2(parseFloat(line.vbcst || 0));
     vICMSST_total += round2(parseFloat(line.vicmsst || 0));
-    vPIS_total += round2(parseFloat(line.vpis || 0));
-    vCOFINS_total += round2(parseFloat(line.vcofins || 0));
+    // Modo ajl2027: PIS/COFINS omitidos dos itens → totais 0,00 (CBS substitui;
+    // ICMSTot exige as TAGS vPIS/vCOFINS, mas o valor segue a soma dos itens = 0).
+    vPIS_total += semPisCofins ? 0 : round2(parseFloat(line.vpis || 0));
+    vCOFINS_total += semPisCofins ? 0 : round2(parseFloat(line.vcofins || 0));
     vIPI_total += round2(parseFloat(line.vipi || 0));
   });
 

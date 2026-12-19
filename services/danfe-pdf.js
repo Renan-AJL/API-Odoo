@@ -39,6 +39,13 @@ function bloco(xml, name) {
   var m = String(xml || '').match(new RegExp('<' + name + '[\\s>][\\s\\S]*?<\\/' + name + '>', 'i'));
   return m ? m[0] : '';
 }
+// 19/12/2026 — casamento EXATO de tag (tag() aceita prefixos: <vIBS> casava <vIBSUF>).
+// Necessário para o IBSCBSTot (NT 2025.002): vIBS/vCBS/vNFTot convivem com vIBSUF,
+// vIBSMun, vDif, vDevTrib nos grupos aninhados gIBS/gIBSUF/gIBSMun/gCBS.
+function tagExato(xml, name) {
+  var m = String(xml || '').match(new RegExp('<' + name + '>([^<]*)</' + name + '>', 'i'));
+  return m ? m[1].trim() : '';
+}
 function blocos(xml, name) {
   var re = new RegExp('<' + name + '[\\s>][\\s\\S]*?<\\/' + name + '>', 'gi');
   return String(xml || '').match(re) || [];
@@ -311,6 +318,22 @@ async function gerarDanfePdf(nfeProcXml, opts) {
   // só IPI 0,00 e achou que faltavam os 3 impostos; o XML ja tinha PIS/COFINS).
   campo(L, y, c6 * 3, 20, 'VALOR DO PIS', moeda(tag(total, 'vPIS')), 7);
   campo(L + c6 * 3, y, c6 * 3, 20, 'VALOR DA COFINS', moeda(tag(total, 'vCOFINS')), 7);
+  y += 20;
+  // AJL 19/12/2026 — Reforma Tributária (IBS/CBS, NT 2025.002): exibir os totais do
+  // bloco IBSCBSTot quando presentes ("a CBS não está aparecendo na NF" — Marcus).
+  // v2.3: BASE IBS/CBS | VALOR DO IBS | VALOR DA CBS | TOTAL C/ IBS + CBS (vNFTot).
+  // vNFTot é IRMÃO do IBSCBSTot dentro de <total> (leiaute NT 2025.002); vIBS/vCBS
+  // são extraídos com casamento exato (não confundir com vIBSUF/vIBSMun/vDif).
+  var ibsTotBlk = bloco(xml, 'IBSCBSTot');
+  var vNFTotVal = tagExato(xml, 'vNFTot');
+  if (ibsTotBlk && vNFTotVal) {
+    campo(L, y, c6 * 2, 20, 'BASE DE CALCULO IBS/CBS', moeda(tagExato(ibsTotBlk, 'vBCIBSCBS')), 7);
+    campo(L + c6 * 2, y, c6 * 2, 20, 'VALOR DO IBS', moeda(tagExato(ibsTotBlk, 'vIBS')), 7);
+    campo(L + c6 * 4, y, c6 * 2, 20, 'VALOR DA CBS', moeda(tagExato(ibsTotBlk, 'vCBS')), 7, true);
+    y += 20;
+    campo(L, y, c6 * 4, 20, 'VALOR TOTAL DA NOTA', moeda(tag(total, 'vNF')), 7);
+    campo(L + c6 * 4, y, c6 * 2, 20, 'TOTAL C/ IBS + CBS', moeda(vNFTotVal), 8, true);
+  }
   y += 24;
 
   // --- Transportador ---
@@ -463,6 +486,14 @@ async function gerarDanfePdf(nfeProcXml, opts) {
   doc.fontSize(6).font('Helvetica-Bold').text('DADOS ADICIONAIS', L, y); y += 8;
   var infoAd = (homolog ? 'AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL. ' : '') +
     (tag(infAdic, 'infCpl') || '') + ' ' + (tag(infAdic, 'infAdFisco') || '');
+  // AJL 19/12/2026: resumo IBS/CBS nos DADOS ADICIONAIS (Reforma Tributária)
+  var ibsResumoBlk = bloco(xml, 'IBSCBSTot');
+  var ibsResumoNFTot = tagExato(xml, 'vNFTot');
+  if (ibsResumoBlk && ibsResumoNFTot) {
+    infoAd = 'IBS R$ ' + moeda(tagExato(ibsResumoBlk, 'vIBS')) + ' + CBS R$ ' + moeda(tagExato(ibsResumoBlk, 'vCBS')) +
+      ' (base R$ ' + moeda(tagExato(ibsResumoBlk, 'vBCIBSCBS')) + ') - Total da nota c/ IBS+CBS: R$ ' +
+      moeda(ibsResumoNFTot) + '. ' + infoAd;
+  }
   // Incluir numero do pedido de venda se disponivel
   if (opts.saleOrderNumber) {
     if (infoAd.indexOf('Pedido') === -1) {
