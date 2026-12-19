@@ -144,19 +144,18 @@ var linhaPisReal = Object.assign({}, linhaInbraell()[0], { vpis: '16.50', ppis: 
 item = calcIbsCbsItem(linhaPisReal, 1000, { tpAmb: '2' });
 chk(item.vBC === '880.00' && item.vCBS === '92.40', '3.8 linha com PIS/COFINS REAIS (16,50/76,00): base segue 880,00 — PIS/COFINS IGNORADOS no modo ajl2027', item.vBC);
 
-console.log('== 4. XML completo ajl2027 (homologação) — conferência da composição ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+console.log('== 4. XML completo ajl2027 (homologação) — NFE_VNF_REFORMA=on (opt-in: fórmula por fora) ==');
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_VNF_REFORMA = 'on';
 var xml = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
   duplicatas: [{ dVenc: '2027-01-18', vDup: '1093.28' }],
   config: cfgHom, tipo: 'nfe',
 });
 chk(xml && xml.indexOf('<infNFe') > 0, '4.1 XML gerado');
-chk(xml.indexOf('<vNF>1093.28</vNF>') > 0, '4.2 vNF = vProd + vCBS + vIBS = 1.000 + 92,40 + 0,88 = 1.093,28 (CBS/IBS calculados do item e somados POR FORA no total da NF, como o IPI — instrução Marcus "o total é pra ser 1.093,28")', '1093.28');
+chk(xml.indexOf('<vNF>1093.28</vNF>') > 0, '4.2 NFE_VNF_REFORMA=on: vNF = vProd + vCBS + vIBS = 1.093,28 (fórmula por fora da NT 2025.002 — OPT-IN, a autorizadora de 2026 recusa com 610)', '1093.28');
 chk(xml.indexOf('<vItem>1000.00</vItem>') > 0, '4.3 vItem informado (VB01-05: obrigatório com gIBSCBS a partir de 29/03/2027 — enviado desde já)');
 chk(xml.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4.4 vNFTot = vNF (CBS/IBS já dentro) + vIS 0,00 = 1.093,28 (DANFE exibe TOTAL NFTOT)', '1093.28');
-chk(xml.indexOf('<vPag>1093.28</vPag>') > 0 && xml.indexOf('<vDup>1093.28</vDup>') > 0, '4.4b pagamentos/duplicatas = vNF 1.093,28 (soma(vPag) ≠ vNF rejeita — buildPagamentoInfo reescala para o vNF fiscal)');
-chk(xml.indexOf('<CST>000</CST><cClassTrib>000001</cClassTrib>') > 0, '4.5 item: CST 000 + cClassTrib 000001');
+chk(xml.indexOf('<vPag>1093.28</vPag>') > 0 && xml.indexOf('<vDup>1093.28</vDup>') > 0, '4.4b pagamentos/duplicatas = vNF 1.093,28 (soma(vPag) ≠ vNF rejeita — buildPagamentoInfo reescala para o vNF fiscal)');chk(xml.indexOf('<CST>000</CST><cClassTrib>000001</cClassTrib>') > 0, '4.5 item: CST 000 + cClassTrib 000001');
 chk(xml.indexOf('<gCBS><pCBS>10.5000</pCBS><vCBS>92.40</vCBS></gCBS>') > 0, '4.6 item: gCBS pCBS 10,50% → vCBS 92,40 (PREMISSA APLICADA)');
 chk(xml.indexOf('<gIBSUF><pIBSUF>0.0500</pIBSUF><vIBSUF>0.44</vIBSUF></gIBSUF>') > 0, '4.7 item: gIBSUF 0,05% → 0,44');
 chk(xml.indexOf('<gIBSMun><pIBSMun>0.0500</pIBSMun><vIBSMun>0.44</vIBSMun></gIBSMun>') > 0, '4.8 item: gIBSMun 0,05% → 0,44');
@@ -174,15 +173,15 @@ chk(xml.indexOf('INBRAELL INDUSTRIA BRASILEIRA') === -1, '4.18 nome real do clie
 fs.writeFileSync('/tmp/nfe_cbs_ajl2027.xml', xml);
 console.log('  XML salvo em /tmp/nfe_cbs_ajl2027.xml (' + xml.length + ' bytes)');
 
-console.log('== 4b. vNF — escape NFE_VNF_REFORMA=off (modelo vigente, o valor que a SEFAZ somou até agora) ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_VNF_REFORMA = 'off';
+console.log('== 4b. vNF — DEFAULT (modelo vigente: a forma que a SEFAZ AUTORIZA em 2026) ==');
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
 var xmlOff = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(),
   pagamentos: [{ indPag: '0', tPag: '15', vPag: '1000.00' }],
   duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
   config: cfgHom, tipo: 'nfe',
 });
-chk(xmlOff.indexOf('<vNF>1000.00</vNF>') > 0, '4b.1 NFE_VNF_REFORMA=off → vNF 1.000,00 (modelo vigente — a autorizadora somou 1.000,00 na rejeição 610 REAL da NF 75684 às 14:01)');
+chk(xmlOff.indexOf('<vNF>1000.00</vNF>') > 0, '4b.1 DEFAULT (sem env): vNF 1.000,00 pelo modelo vigente — a forma que a SEFAZ AUTORIZA (610 em 8 tentativas com o total somado: 14:01/14:36/14:57/15:01/15:21×3)');
 chk(xmlOff.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4b.2 mesmo com vNF clássico, o total por fora segue no vNFTot = 1.093,28 (campo aceito — a 75683/75684 autorizaram com ele)');
 chk(xmlOff.indexOf('<vPag>1000.00</vPag>') > 0, '4b.3 pagamentos reescalados para o vNF fiscal 1.000,00');
 limpaEnv();

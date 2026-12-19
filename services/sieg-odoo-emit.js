@@ -1488,8 +1488,12 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   } catch (eCbsVnf) {
     console.warn('[SIEG-EMIT] soma vCBS/vIBS para vNF falhou (segue modelo vigente): ' + eCbsVnf.message);
   }
+  // 19/12/2026 (DECISÃO FINAL Marcus): default = modelo vigente (forma que a SEFAZ
+  // autoriza em 2026 — vNF 1.000,00; total da reforma no vNFTot/DANFE). A soma
+  // CBS+IBS no vNF virou OPT-IN: NFE_VNF_REFORMA=on (cStat 610 até a SEFAZ
+  // habilitar a fórmula nova da NT 2025.002).
   var _envVnfE = String(process.env.NFE_VNF_REFORMA || '').toLowerCase();
-  var somaReformaE = (cbsSomarNoVNF && _envVnfE !== 'off') ? round2(vCBSSum + vIBSSum) : 0;
+  var somaReformaE = (cbsSomarNoVNF && _envVnfE === 'on') ? round2(vCBSSum + vIBSSum) : 0;
   var vNFValue = round2(vProdSum + vIPISum + vSTSum + somaReformaE);
   console.log('[SIEG-EMIT] vNF = vProd(' + vProdSum.toFixed(2) + ') + vIPI(' + vIPISum.toFixed(2) + ') + vICMSST(' + vSTSum.toFixed(2) + (somaReformaE ? ') + vCBS(' + vCBSSum.toFixed(2) + ') + vIBS(' + vIBSSum.toFixed(2) + ') — por fora, como IPI (total da NF com reforma)' : ') (modelo vigente — escape off / sem modo ajl2027') + ') = ' + vNFValue.toFixed(2));
 

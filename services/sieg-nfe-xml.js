@@ -839,10 +839,18 @@ ${xmlEndereco(partner, 'enderDest')}
   // 1.000,00, o único valor que a SEFAZ somou até aqui) e o total por fora
   // segue no vNFTot (1.093,28) e na DANFE. PRODUÇÃO (tpAmb=1, modo '') fica
   // intoca (vNF clássico).
+  // 19/12/2026 (DECISÃO FINAL Marcus): a FORMA QUE A SEFAZ AUTORIZA é o DEFAULT —
+  // vNF pelo modelo vigente (1.000,00) e o total da reforma por fora no vNFTot
+  // (1.093,28 + DANFE TOTAL NFTOT). A soma de CBS+IBS no vNF (fórmula por fora da
+  // NT 2025.002, 1.093,28 no vNF) virou OPT-IN: NFE_VNF_REFORMA=on — a autorizadora
+  // de 2026 recusa com cStat 610 ("vNF calculado: 1000.00"), provado 8x hoje
+  // (14:01/14:36/14:57/15:01/15:21×3 + as duas de 14:01-14:36 da 75685). No dia em
+  // que a SEFAZ habilitar a fórmula nova, setar o env e reemitir. PRODUÇÃO
+  // (tpAmb=1, modo '') fica intocada (vNF clássico).
   const _envVnf = String(process.env.NFE_VNF_REFORMA || '').toLowerCase();
-  const somaVnfReforma = (cbsSubstitui && _envVnf !== 'off') ? round2(ibsTot.vCBS + ibsTot.vIBS) : 0;
+  const somaVnfReforma = (cbsSubstitui && _envVnf === 'on') ? round2(ibsTot.vCBS + ibsTot.vIBS) : 0;
   const vNF = num(round2(vProdTotal + vIPI_total + vICMSST_total + somaVnfReforma));
-  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + (somaVnfReforma ? ' + vCBS=' + num(ibsTot.vCBS) + ' + vIBS=' + num(ibsTot.vIBS) + ' (CBS/IBS por fora, como IPI — total da NF com reforma)' : ' (modelo vigente — escape NFE_VNF_REFORMA=off ou sem modo ajl2027)') + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
+  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + (somaVnfReforma ? ' + vCBS=' + num(ibsTot.vCBS) + ' + vIBS=' + num(ibsTot.vIBS) + ' (CBS/IBS por fora, como IPI — NFE_VNF_REFORMA=on)' : ' (modelo vigente — forma que a SEFAZ autoriza em 2026)') + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
   xml += `
     <total>
       <ICMSTot>
