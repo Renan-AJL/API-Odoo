@@ -346,14 +346,55 @@ function xmlImpostoItem(line, crt, ibsInfo, difal) {
 }
 
 /**
+ * Resolve as aliquotas IBS/CBS conforme o modo de teste da Reforma (AJL dez/2026).
+ *
+ * NFE_CBS_MODO (ou cfg.cbsModo):
+ *   '' (padrao) — comportamento atual: pCBS 0,9% | pIBSUF 0,1% | pIBSMun 0%
+ *                 (aliquotas de teste de 2025/2026 — arts. 343/346 da LC 214/25;
+ *                 UB56-10 / UB18-10 / UB37-10 da NT 2025.002 v1.61)
+ *   'ajl2027'   — premissa do teste AJL (homologacao, dez/2026): CBS 10,50% sobre
+ *                 (vProd − vICMS − vPIS − vCOFINS) com IBS 2027 (UF 0,05% + Mun 0,05%,
+ *                 art. 344 da LC 214/25). pCBS 10,50% = aliquota de referencia da CBS
+ *                 em 2027 (Resolucao Senado nº 61/2026, aprovada em 09/12/2026).
+ *                 Lastro na NT 2025.002 v1.61: UB56-10 Excecao 6 ("Em Homologacao, em
+ *                 2026, aceitar tambem a aliquota da CBS de 2027 para testes"),
+ *                 UB18-10 Excecao 3 e UB37-10 Excecao 3 (IBS UF/Mun 2027: 0,05%).
+ *
+ * SEGURANCA (rollback): em PRODUCAO (SIEG_TP_AMB=1) o modo 'ajl2027' e IGNORADO —
+ * a UB56-10 exige pCBS 0,9% em documentos de 2025/2026 (rejeicao 1037), entao segue
+ * com as aliquotas padrao. Env explicito (NFE_P_CBS / NFE_P_IBS_UF / NFE_P_IBS_MUN)
+ * sempre vence os defaults do modo.
+ */
+function resolveCbsParams(cfg) {
+  const modo = String(cfg.cbsModo != null ? cfg.cbsModo : (process.env.NFE_CBS_MODO || '')).trim().toLowerCase();
+  const tpAmb = String(cfg.tpAmb != null ? cfg.tpAmb : (process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '2'));
+  const homolog = tpAmb === '2';
+  const modoAtivo = modo === 'ajl2027' && homolog;
+  if (modo === 'ajl2027' && !homolog) {
+    console.log('[NFE-XML] [CBS] NFE_CBS_MODO=ajl2027 IGNORADO: SIEG_TP_AMB=1 (producao) — UB56-10 exige pCBS 0,9% em 2025/2026 (rejeicao 1037). Aliquotas padrao mantidas.');
+  }
+  const defs = modoAtivo
+    ? { pIBSUF: '0.05', pIBSMun: '0.05', pCBS: '10.50' }
+    : { pIBSUF: '0.10', pIBSMun: '0.00', pCBS: '0.90' };
+  const pIBSUF  = parseFloat(cfg.pIBSUF  != null ? cfg.pIBSUF  : (process.env.NFE_P_IBS_UF  || defs.pIBSUF));
+  const pIBSMun = parseFloat(cfg.pIBSMun != null ? cfg.pIBSMun : (process.env.NFE_P_IBS_MUN || defs.pIBSMun));
+  const pCBS    = parseFloat(cfg.pCBS    != null ? cfg.pCBS    : (process.env.NFE_P_CBS     || defs.pCBS));
+  return { modo: modoAtivo ? 'ajl2027' : '', modoSolicitado: modo, homolog: homolog, pIBSUF: pIBSUF, pIBSMun: pIBSMun, pCBS: pCBS };
+}
+
+/**
  * Calcula IBS/CBS de um item conforme o padrao do XML real da AJL:
  *   vBC = vProd - ICMS - PIS - COFINS (tributos "por dentro" excluidos)
  *   vIBSUF = vBC * pIBSUF% | vIBSMun = vBC * pIBSMun% | vCBS = vBC * pCBS%
+ * Aliquotas resolvidas por resolveCbsParams (NFE_CBS_MODO).
+ * Exemplo da premissa AJL (modo ajl2027): vProd 1000, ICMS 12% = 120 → vBC 880;
+ *   vCBS = 880 x 10,50% = 92,40 (Resolucao Senado 61/2026); IBS 2027: 0,44 + 0,44 = 0,88.
  */
 function calcIbsCbsItem(line, vProdNum, cfg) {
-  const pIBSUF  = parseFloat(cfg.pIBSUF  != null ? cfg.pIBSUF  : (process.env.NFE_P_IBS_UF  || '0.10'));
-  const pIBSMun = parseFloat(cfg.pIBSMun != null ? cfg.pIBSMun : (process.env.NFE_P_IBS_MUN || '0.00'));
-  const pCBS    = parseFloat(cfg.pCBS    != null ? cfg.pCBS    : (process.env.NFE_P_CBS     || '0.90'));
+  const cbs = resolveCbsParams(cfg);
+  const pIBSUF  = cbs.pIBSUF;
+  const pIBSMun = cbs.pIBSMun;
+  const pCBS    = cbs.pCBS;
   const vICMS   = parseFloat(line.vicms   || 0) || 0;
   const vPIS    = parseFloat(line.vpis    || 0) || 0;
   const vCOFINS = parseFloat(line.vcofins || 0) || 0;
@@ -371,6 +412,7 @@ function calcIbsCbsItem(line, vProdNum, cfg) {
     pIBSMun: num4(pIBSMun), vIBSMun: num(vIBSMun), vIBSMunNum: vIBSMun,
     vIBS: num(vIBSUF + vIBSMun), vIBSNum: round2(vIBSUF + vIBSMun),
     pCBS: num4(pCBS), vCBS: num(vCBS), vCBSNum: vCBS,
+    modoCbs: cbs.modo,
   };
 }
 
@@ -658,6 +700,13 @@ ${xmlEndereco(partner, 'enderDest')}
 
   // === det (items) ===
   const ibsTot = { vBC: 0, vIBSUF: 0, vIBSMun: 0, vIBS: 0, vCBS: 0 };
+  if (ibsCbsAtivo) {
+    const _cbs = resolveCbsParams(cfg);
+    console.log('[NFE-XML] [CBS/IBS] modo=%s (solicitado=%s) | tpAmb=%s | pCBS=%s pIBSUF=%s pIBSMun=%s | vBC = vProd - vICMS - vPIS - vCOFINS | CST=%s cClassTrib=%s',
+      _cbs.modo || 'padrao', _cbs.modoSolicitado || '-', _cbs.homolog ? '2-homologacao' : '1-producao',
+      _cbs.pCBS, _cbs.pIBSUF, _cbs.pIBSMun,
+      String(cfg.cstIBSCBS || '000'), String(cfg.cClassTrib || '000001'));
+  }
   // DIFAL (cStat 694): acumuladores dos totais vFCPUFDest/vICMSUFDest/vICMSUFRemet do ICMSTot
   let vFCPUFDest_total = 0, vICMSUFDest_total = 0, vICMSUFRemet_total = 0;
   lines.forEach((line, idx) => {
@@ -1213,4 +1262,4 @@ function calcAccessKey(cUF, dhEmi, cnpj, mod, serie, nNF, tpEmis, cNF) {
   return key + String(cDV);
 }
 
-module.exports = { gerarXmlNFe, xmlImpostoItem };
+module.exports = { gerarXmlNFe, xmlImpostoItem, calcIbsCbsItem, resolveCbsParams };
