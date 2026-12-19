@@ -1630,7 +1630,12 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
     boletoData: boletoDataList || [],
     config: {
       serie: serie,
-      tpAmb: process.env.SIEG_TP_AMB || config.sieg.tpAmb || '2',
+      // v1.2.109: sem a trava NFE_TESTE_REFORMA=1, a emissão é PRODUÇÃO sempre
+      // (os envs do teste de 19/12 ficaram setados no Render e não podem ser
+      // removidos de fora — o rollback tem que ser inviolável do lado do código).
+      tpAmb: (String(process.env.NFE_TESTE_REFORMA || '').trim() === '1'
+        ? (process.env.SIEG_TP_AMB || config.sieg.tpAmb || '2')
+        : '1'),
       // AJL 21/10/2026: natOp pelo TIPO DE OPERACAO do Odoo; transferência
       // sem tipo = nomenclatura oficial do CFOP 6152 (igual ao XML modelo
       // SIEG SC 422609...562740: 'Transferencia de mercadoria adquirida/recebida de').

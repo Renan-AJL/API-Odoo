@@ -389,20 +389,21 @@ function xmlImpostoItem(line, crt, ibsInfo, difal, cbsSubstitui) {
  */
 function resolveCbsParams(cfg) {
   const modo = String(cfg.cbsModo != null ? cfg.cbsModo : (process.env.NFE_CBS_MODO || '')).trim().toLowerCase();
-  // 19/12/2026 (ROLLBACK Marcus — "volto o sistema para emissão normal como no
-  // começo do dia de ontem, antes de aplicarmos cálculo CBS"): o default do tpAmb
-  // voltou a ser PRODUÇÃO (1). Para testes em homologação, setar SIEG_TP_AMB=2.
-  const tpAmb = String(cfg.tpAmb != null ? cfg.tpAmb : (process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '1'));
+  // trava de teste da reforma (v1.2.109 — os envs do teste ficaram setados no
+  // Render e não podem ser removidos de fora): sem NFE_TESTE_REFORMA=1 a emissão
+  // é PRODUÇÃO e o modo '' — o teste só arma com o env novo.
+  const armado = String(process.env.NFE_TESTE_REFORMA || '').trim() === '1';
+  const tpAmb = String(cfg.tpAmb != null ? cfg.tpAmb : (armado ? (process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '2') : '1'));
   const homolog = tpAmb === '2';
   // ROLLBACK: o modo ajl2027 NÃO é mais default em homologação — exige
   // NFE_CBS_MODO=ajl2027 EXPLICITAMENTE (o cálculo CBS/IBS 10,50%/0,05%/0,05%
-  // fica desligado por padrão, como antes da saga de 19/12).
+  // fica desligado por padrão, como antes da saga de 19/12) E a trava armada.
   let modoAtivo = false;
   if (modo === 'ajl2027') {
-    if (homolog) {
+    if (homolog && armado) {
       modoAtivo = true;
     } else {
-      console.log('[NFE-XML] [CBS] NFE_CBS_MODO=ajl2027 IGNORADO: SIEG_TP_AMB=1 (producao) — UB56-10 exige pCBS 0,9% em 2025/2026 (rejeicao 1037). Aliquotas padrao e PIS/COFINS mantidos.');
+      console.log('[NFE-XML] [CBS] NFE_CBS_MODO=ajl2027 IGNORADO' + (homolog ? '' : ': SIEG_TP_AMB=1 (producao)') + ' — UB56-10 exige pCBS 0,9% em 2025/2026 (rejeicao 1037). Aliquotas padrao e PIS/COFINS mantidos.');
     }
   }
   const defs = modoAtivo
@@ -480,7 +481,8 @@ function gerarXmlNFe(data) {
   const tpNF = '1'; // saida
   const idDest = calcIdDest(company.state || company.UF, partner.state || partner.UF);
   const cMunFG = company.city_ibge_code || '';
-  const tpAmb = cfg.tpAmb || process.env.SIEG_TP_AMB || '1'; // 1=producao (default — rollback 19/12), 2=homologacao — defina SIEG_TP_AMB=2 para testes
+  const armadoReforma = String(process.env.NFE_TESTE_REFORMA || '').trim() === '1';
+  const tpAmb = cfg.tpAmb || (armadoReforma ? (process.env.SIEG_TP_AMB || '2') : '1'); // 1=producao (default inviolável — rollback v1.2.109), 2=homologacao só com NFE_TESTE_REFORMA=1
   const finNFe = cfg.finNFe || '1'; // 1=normal
   // indFinal: '1' quando consumidor final OU quando nao contribuinte (indIEDest=9)
   // Regra SEFAZ cStat 696: operacao com nao contribuinte DEVE ter indFinal=1

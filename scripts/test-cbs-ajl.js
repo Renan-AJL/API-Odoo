@@ -64,7 +64,7 @@ function chk(cond, nome, extra) {
 function limpaEnv() {
   delete process.env.NFE_CBS_MODO; delete process.env.NFE_P_CBS;
   delete process.env.NFE_P_IBS_UF; delete process.env.NFE_P_IBS_MUN;
-  delete process.env.NFE_IBSCBS; delete process.env.SIEG_TP_AMB; delete process.env.NFE_TP_AMB;
+  delete process.env.NFE_IBSCBS; delete process.env.SIEG_TP_AMB; delete process.env.NFE_TESTE_REFORMA; delete process.env.NFE_TP_AMB;
   delete process.env.NFE_VNF_REFORMA;
 }
 // linha do EXEMPLO do documento de teste: produto 1000, ICMS 12% embutido, PIS/COFINS 0,00
@@ -103,14 +103,14 @@ chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0 && p.
 chk(p.homolog === false, '1.4 ROLLBACK: sem SIEG_TP_AMB o default do tpAmb voltou a ser PRODUÇÃO (1) — para testes em homologação, setar SIEG_TP_AMB=2');
 
 console.log('== 2. resolveCbsParams — modo ajl2027 + trava de produção ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 p = resolveCbsParams({});
 chk(p.modo === 'ajl2027', '2.1 modo ajl2027 ativo em tpAmb=2');
 chk(p.pCBS === 10.5 && p.pIBSUF === 0.05 && p.pIBSMun === 0.05, '2.2 alíquotas 2027: CBS 10,50 | IBSUF 0,05 | IBSMun 0,05 (UB56-10 Exc.6 / UB18-10 Exc.3 / UB37-10 Exc.3)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '1';
 p = resolveCbsParams({});
 chk(p.modo === '' && p.pCBS === 0.9 && p.pIBSUF === 0.1 && p.pIBSMun === 0, '2.3 SEGURANÇA: ajl2027 IGNORADO em produção (SIEG_TP_AMB=1) — UB56-10 exige 0,9% em 2025/2026 (1037)');
-limpaEnv(); process.env.NFE_CBS_MODO = 'AJL2027'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_CBS_MODO = 'AJL2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 p = resolveCbsParams({});
 chk(p.modo === 'ajl2027', '2.4 modo case-insensitive/trim (AJL2027)');
 limpaEnv(); process.env.NFE_CBS_MODO = 'lixo';
@@ -119,7 +119,7 @@ chk(p.modo === '' && p.pCBS === 0.9, '2.5 ROLLBACK: modo desconhecido ("lixo") �
 limpaEnv(); process.env.NFE_CBS_MODO = 'PADRAO';
 p = resolveCbsParams({});
 chk(p.modo === '' && p.pCBS === 0.9, '2.5b PADRAO case-insensitive → escape hatch (2026)');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_P_CBS = '9.99';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1'; process.env.NFE_P_CBS = '9.99';
 p = resolveCbsParams({});
 chk(p.pCBS === 9.99, '2.6 env NFE_P_CBS explícito vence o default do modo');
 delete process.env.NFE_P_CBS;
@@ -127,7 +127,7 @@ p = resolveCbsParams({ pCBS: '8.88', tpAmb: '2' });
 chk(p.pCBS === 8.88, '2.7 cfg.pCBS explícito vence (chamador tem prioridade)');
 
 console.log('== 3. calcIbsCbsItem — EXEMPLO DA PREMISSA (1000 / ICMS 12% / base 880) ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 var item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
 chk(item.vBC === '880.00', '3.1 base CBS = vProd − vICMS (PIS/COFINS substituídos) = 880,00', item.vBC);
 chk(item.vCBS === '92.40' && item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.2 com NFE_CBS_MODO=ajl2027 explícito: premissa 92,40 / 0,88 (10,50%/0,05%/0,05% sobre 880)', 'vCBS=' + item.vCBS);
@@ -135,7 +135,7 @@ chk(item.cst === '000' && item.cClassTrib === '000001', '3.3 CST 000 + cClassTri
 limpaEnv(); process.env.NFE_CBS_MODO = 'padrao';
 item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
 chk(item.vBC === '880.00' && item.vCBS === '7.92' && item.vIBSUF === '0.88' && item.vIBSMun === '0.00', '3.4 escape hatch padrao: vCBS 7,92 | IBSUF 0,88 | IBSMun 0,00 (2026 intacto)', 'vCBS=' + item.vCBS);
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 item = calcIbsCbsItem(linhaInbraell()[0], 1000, { tpAmb: '2' });
 chk(item.pCBS === '10.5000' && item.vCBS === '92.40', '3.5 PREMISSA (modo explícito): vCBS = 880 × 10,50% = 92,40', item.vCBS);
 chk(item.vIBSUF === '0.44' && item.vIBSMun === '0.44' && item.vIBS === '0.88', '3.6 IBS 2027: 0,44 (UF) + 0,44 (Mun) = 0,88');
@@ -145,7 +145,7 @@ item = calcIbsCbsItem(linhaPisReal, 1000, { tpAmb: '2' });
 chk(item.vBC === '880.00' && item.vCBS === '92.40', '3.8 linha com PIS/COFINS REAIS (16,50/76,00): base segue 880,00 — PIS/COFINS IGNORADOS no modo ajl2027', item.vBC);
 
 console.log('== 4. XML completo ajl2027 (homologação) — NFE_VNF_REFORMA=on (opt-in: fórmula por fora) ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_VNF_REFORMA = 'on';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1'; process.env.NFE_VNF_REFORMA = 'on';
 var xml = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
   duplicatas: [{ dVenc: '2027-01-18', vDup: '1093.28' }],
@@ -174,7 +174,7 @@ fs.writeFileSync('/tmp/nfe_cbs_ajl2027.xml', xml);
 console.log('  XML salvo em /tmp/nfe_cbs_ajl2027.xml (' + xml.length + ' bytes)');
 
 console.log('== 4b. vNF — DEFAULT (modelo vigente: a forma que a SEFAZ AUTORIZA em 2026) ==');
-limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 var xmlOff = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(),
   pagamentos: [{ indPag: '0', tPag: '15', vPag: '1000.00' }],
@@ -201,7 +201,7 @@ chk(xmlPadrao.indexOf('<vPIS>0.00</vPIS>') > 0, '5.5 produção: totais vPIS rea
 fs.writeFileSync('/tmp/nfe_cbs_padrao.xml', xmlPadrao);
 
 console.log('== 6. Regressão — NFE_IBSCBS=false remove o grupo (modo "off" p/ ver rejeição 1115 em homologação) ==');
-limpaEnv(); process.env.NFE_IBSCBS = 'false'; process.env.SIEG_TP_AMB = '2';
+limpaEnv(); process.env.NFE_IBSCBS = 'false'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';
 var xmlSem = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
   duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],

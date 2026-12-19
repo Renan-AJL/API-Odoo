@@ -21,7 +21,7 @@ const NFSE_NS = 'http://www.sped.fazenda.gov.br/nfse';
 function gerarXmlDPS(data) {
   const { company, partner, order, service, config: cfg = {} } = data;
   
-  const tpAmb = cfg.tpAmb || process.env.SIEG_TP_AMB || '1';
+  const tpAmb = cfg.tpAmb || (String(process.env.NFE_TESTE_REFORMA || '').trim() === '1' ? (process.env.SIEG_TP_AMB || '2') : '1'); // rollback v1.2.109: produção é o default inviolável
   const verAplic = '1.1.0';
   const serie = cfg.serie || '1';
   const nDPS = String(order.number || order.name || '1').replace(/\D/g, '');

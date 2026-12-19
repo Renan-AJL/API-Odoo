@@ -75,7 +75,13 @@ function ufDaChave(chave) {
   if (c.length < 2) return null;
   return CUF_REV[c.slice(0, 2)] || null;
 }
-function tpAmb() { return String(process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '2'); }
+// 19/12/2026 (ROLLBACK Marcus — emissão normal pré-CBS): os envs SIEG_TP_AMB=2 e
+// NFE_CBS_MODO=ajl2027 ficaram setados no Render durante o teste e não podem ser
+// removidos de fora do dashboard. A emissão NORMAL (produção) é o DEFAULT
+// INVIOLÁVEL; o modo teste (homolog + CBS/IBS da premissa) só arma com
+// NFE_TESTE_REFORMA=1.
+function tpAmbArmado() { return String(process.env.NFE_TESTE_REFORMA || '').trim() === '1'; }
+function tpAmb() { return tpAmbArmado() ? String(process.env.SIEG_TP_AMB || process.env.NFE_TP_AMB || '2') : '1'; }
 function isHomolog() { return tpAmb() === '2'; }
 function autorizador(ufParam) {
   var u = String(ufParam || uf()).toUpperCase();
