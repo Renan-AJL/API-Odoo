@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
     res.json({
       success: true,
       service: 'odoo-middleware-unified',
-      version: '1.2.102-cbs-pis-cst08-745',
+      version: '1.2.103-cbs-vnf-cbs-como-ipi',
       status: 'healthy',
       timestamp: new Date().toISOString(),
       modules: {

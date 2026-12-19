@@ -332,7 +332,9 @@ async function gerarDanfePdf(nfeProcXml, opts) {
     campo(L + c6 * 4, y, c6 * 2, 20, 'VALOR DA CBS', moeda(tagExato(ibsTotBlk, 'vCBS')), 7, true);
     y += 20;
     campo(L, y, c6 * 4, 20, 'VALOR TOTAL DA NOTA', moeda(tag(total, 'vNF')), 7);
-    campo(L + c6 * 4, y, c6 * 2, 20, 'TOTAL C/ IBS + CBS', moeda(vNFTotVal), 8, true);
+    // v1.2.103: a CBS agora soma no vNF (como IPI — planilha Marcus); o vNFTot
+    // é o campo oficial da NT (vNF + IBS + IS) — rotulo neutro para os 2 modos.
+    campo(L + c6 * 4, y, c6 * 2, 20, 'TOTAL NFTOT', moeda(vNFTotVal), 8, true);
   }
   y += 24;
 

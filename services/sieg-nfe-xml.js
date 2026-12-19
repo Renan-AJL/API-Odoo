@@ -826,8 +826,14 @@ ${xmlEndereco(partner, 'enderDest')}
   // valor da NF junto com o IPI — sem ST o acumulador vale 0 e nada muda)
   // IRPJ, CSLL, PIS, COFINS NAO somam no valor da NF.
   // Se usarmos amount_total do Odoo, ele inclui IRPJ/CSLL e infla o valor.
-  const vNF = num(round2(vProdTotal + vIPI_total + vICMSST_total));
-  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
+  // v1.2.103 (19/12/2026, planilha Marcus "VALOR ORIGINAL ACRESCIDO DO CBS"):
+  // no modo ajl2027 a CBS e POR FORA COMO O IPI e SOMA no total da NF —
+  // vNF = vProd + vIPI + vICMSST + vCBS (1.000 + 92,40 = 1.092,40). O IBS
+  // (0,88) NAO soma no vNF (planilha) — segue apenas no vNFTot. O vNFValue do
+  // sieg-odoo-emit.js soma vCBS da mesma forma (pagamentos/duplicatas/boletos
+  // derivam dele; soma(vPag) diferente do vNF rejeita).
+  const vNF = num(round2(vProdTotal + vIPI_total + vICMSST_total + (cbsSubstitui ? ibsTot.vCBS : 0)));
+  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + (cbsSubstitui ? ' + vCBS=' + num(ibsTot.vCBS) + ' (CBS por fora, como IPI — planilha Marcus)' : '') + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
   xml += `
     <total>
       <ICMSTot>
@@ -872,7 +878,7 @@ ${xmlEndereco(partner, 'enderDest')}
           <vCredPresCondSus>0.00</vCredPresCondSus>
         </gCBS>
       </IBSCBSTot>
-      <vNFTot>${num(round2(parseFloat(vNF) + ibsTot.vIBS + ibsTot.vCBS))}</vNFTot>` : ''}
+      <vNFTot>${num(round2(parseFloat(vNF) + ibsTot.vIBS + (cbsSubstitui ? 0 : ibsTot.vCBS)))}</vNFTot>` : ''}
     </total>`;
 
   // === transp ===

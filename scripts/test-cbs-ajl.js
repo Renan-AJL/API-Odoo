@@ -6,7 +6,8 @@
  *   pCBS 10,50% (alíquota de referência da CBS em 2027 — Resolução Senado nº 61/2026,
  *   aprovada em 09/12/2026) | vCBS = 880 × 10,50% = 92,40
  *   IBS 2027 (art. 344 LC 214/25): UF 0,05% = 0,44 + Mun 0,05% = 0,44 → vIBS 0,88
- *   vNF clássico (W16-10) = 1000,00 | vNFTot (total com IBS/CBS/IS) = 1093,28
+ *   vNF (v1.2.103, planilha Marcus) = vProd + vCBS = 1000 + 92,40 = 1092,40 (CBS
+ *   por fora COMO O IPI) | vNFTot = vNF + IBS = 1092,40 + 0,88 = 1093,28
  *
  * LASTRO NA NT 2025.002-RTC v1.61 (09/12/2026):
  *   - UB56-10 Exceção 6: "Em Homologação, em 2026, aceitar também a alíquota da CBS
@@ -26,8 +27,16 @@
  *     rejeição 745 REAL ("NF-e sem grupo do PIS", NF 75683): em 2026 o grupo é
  *     obrigatório; a substituição pela CBS é representada pelo CST 08;
  *   - base da CBS = vProd − vICMS (PIS/COFINS ignorados mesmo se a linha os trouxer);
- *   - DANFE passa a exibir BASE IBS/CBS | VALOR IBS | VALOR CBS | TOTAL C/ IBS+CBS (vNFTot);
+ *   - DANFE passa a exibir BASE IBS/CBS | VALOR IBS | VALOR CBS | TOTAL NFTOT (vNFTot);
  *   - PRODUÇÃO (tpAmb=1) INTACTA: 0,9%/0,1% + PIS/COFINS mantidos.
+ *
+ * v1.2.103 (19/12/2026) — Marcus (planilha "VALOR ORIGINAL ACRESCIDO DO CBS"):
+ *   "O valor total da NF incluir o CBS — ele é como o IPI". A NF 75684 autorizou
+ *   com vNF 1.000,00, mas o total da nota deve somar a CBS POR FORA:
+ *   vNF = vProd + vIPI + vICMSST + vCBS = 1.092,40 (IBS não soma no vNF — segue
+ *   só no vNFTot = vNF + IBS = 1.093,28). O vNFValue do sieg-odoo-emit.js soma
+ *   vCBS igualmente (via calcIbsCbsItem) para pagamentos/duplicatas/boletos
+ *   baterem com o vNF (soma(vPag) ≠ vNF rejeita). DANFE: rótulo TOTAL NFTOT.
  *
  * Execução: node scripts/test-cbs-ajl.js
  */
@@ -70,7 +79,7 @@ var partner = {
 };
 var order = { name: 'TESTE-CBS', number: '88888', date_order: '2026-12-19T12:00:00Z', amount_total: 1000,
   note: '', obs_nfe: '', sale_order_number: 'S00002', forma_pagamento: 'BOLETO', forma_pagamento_label: 'BOLETO' };
-var pagamentos = [{ indPag: '0', tPag: '15', vPag: '1000.00' }];
+var pagamentos = [{ indPag: '0', tPag: '15', vPag: '1092.40' }];
 var cfgHom = { serie: '100', tpAmb: '2', natOp: 'Venda de Mercadoria', mod: '55' };
 
 console.log('== 1. resolveCbsParams — NOVO DEFAULT v1.2.101: premissa AJL em homologação SEM env ==');
@@ -129,13 +138,14 @@ console.log('== 4. XML completo ajl2027 (homologação) — conferência da comp
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
 var xml = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
-  duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
+  duplicatas: [{ dVenc: '2027-01-18', vDup: '1092.40' }],
   config: cfgHom, tipo: 'nfe',
 });
 chk(xml && xml.indexOf('<infNFe') > 0, '4.1 XML gerado');
-chk(xml.indexOf('<vNF>1000.00</vNF>') > 0, '4.2 vNF clássico = 1000,00 (W16-10 — CBS é "por fora", não soma no vNF em 2026)');
+chk(xml.indexOf('<vNF>1092.40</vNF>') > 0, '4.2 vNF = vProd + vCBS = 1000 + 92,40 = 1.092,40 (CBS por fora COMO O IPI — planilha Marcus "VALOR ORIGINAL ACRESCIDO DO CBS")');
 chk(xml.indexOf('<vItem>1000.00</vItem>') > 0, '4.3 vItem informado (VB01-05: obrigatório com gIBSCBS a partir de 29/03/2027 — enviado desde já)');
-chk(xml.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4.4 vNFTot (total com IBS/CBS/IS) = 1000 + 0,88 + 92,40 = 1.093,28', '1093.28');
+chk(xml.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4.4 vNFTot = vNF (1.092,40, CBS já dentro) + IBS 0,88 = 1.093,28', '1093.28');
+chk(xml.indexOf('<vPag>1092.40</vPag>') > 0 && xml.indexOf('<vDup>1092.40</vDup>') > 0, '4.4b pagamentos/duplicatas = vNF 1.092,40 (soma(vPag) ≠ vNF rejeita — o emissor reescala para o vNF fiscal, como já faz com o IPI)');
 chk(xml.indexOf('<CST>000</CST><cClassTrib>000001</cClassTrib>') > 0, '4.5 item: CST 000 + cClassTrib 000001');
 chk(xml.indexOf('<gCBS><pCBS>10.5000</pCBS><vCBS>92.40</vCBS></gCBS>') > 0, '4.6 item: gCBS pCBS 10,50% → vCBS 92,40 (PREMISSA APLICADA)');
 chk(xml.indexOf('<gIBSUF><pIBSUF>0.0500</pIBSUF><vIBSUF>0.44</vIBSUF></gIBSUF>') > 0, '4.7 item: gIBSUF 0,05% → 0,44');
