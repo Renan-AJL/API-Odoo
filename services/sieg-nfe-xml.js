@@ -689,10 +689,19 @@ ${xmlEndereco(company, 'enderEmit')}
   const destTag = docDest.length === 14 ? 'CNPJ' : (docDest.length === 11 ? 'CPF' : '');
   const indIEDest = calcIndIEDest(partner);
 
+  // 19/12/2026 — cStat 598 (SEFAZ): NF-e em homologacao (tpAmb=2) exige o xNome do
+  // destinatario EXATAMENTE "NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR
+  // FISCAL". O nome real do cliente sai na DANFE/infCpl, mas o XML precisa do texto
+  // padrao — senao a SEFAZ rejeita com 598 (caso NF 75682, INBRAELL).
+  const xNomeDest = (String(tpAmb) === '2')
+    ? 'NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL'
+    : (partner.xNome || partner.legal_name || '');
+  console.log('[NFE-XML] [DEST] tpAmb=%s → xNome=%s', tpAmb, xNomeDest);
+
   xml += `
     <dest>
       ${destTag ? `<${destTag}>${docDest}</${destTag}>` : (() => { throw new Error('Documento do destinatario (CPF/CNPJ) vazio — cadastre o CPF/CNPJ no parceiro antes de emitir'); })()}
-      <xNome>${esc(partner.xNome || partner.legal_name || '')}</xNome><!-- 30/10: NOME DO CLIENTE do cadastro (res.partner.name), nao Razao Social — demanda Marcus -->
+      <xNome>${esc(xNomeDest)}</xNome><!-- homologacao (tpAmb=2): texto padrao SEFAZ (cStat 598); producao: NOME DO CLIENTE do cadastro (res.partner.name) — demanda Marcus 30/10 -->
 ${xmlEndereco(partner, 'enderDest')}
       <indIEDest>${indIEDest}</indIEDest>${(() => { const ieNum = onlyNum(partner.inscr_est || ''); return (ieNum && ieNum.length >= 2 && ieNum !== 'ISENTO') ? `\n      <IE>${ieNum}</IE>` : ''; })()}${partner.email ? `
       <email>${esc(partner.email)}</email>` : ''}

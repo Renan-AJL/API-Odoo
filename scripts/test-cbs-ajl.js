@@ -126,6 +126,8 @@ chk(xml.indexOf('<PIS><PISAliq><CST>01</CST><vBC>1000.00</vBC><pPIS>0.00</pPIS><
 chk(xml.indexOf('<vCOFINS>0.00</vCOFINS>') > 0, '4.14 COFINS CST 01 mantido (vCOFINS 0,00 como em produção hoje)');
 chk(xml.indexOf('<tpAmb>2</tpAmb>') > 0, '4.15 tpAmb=2 (homologação)');
 chk(xml.indexOf('indTransicao408') === -1, '4.16 SEM indTransicao408 (exige pCBS=0 — não serve para a premissa de 10,50%)');
+chk(xml.indexOf('<xNome>NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL</xNome>') > 0, '4.17 dest.xNome = texto padrão SEFAZ em tpAmb=2 (cStat 598 — caso NF 75682)');
+chk(xml.indexOf('INBRAELL INDUSTRIA BRASILEIRA') === -1, '4.18 nome real do cliente NÃO vai no XML em homologação');
 fs.writeFileSync('/tmp/nfe_cbs_ajl2027.xml', xml);
 console.log('  XML salvo em /tmp/nfe_cbs_ajl2027.xml (' + xml.length + ' bytes)');
 
@@ -150,6 +152,17 @@ var xmlSem = gerarXmlNFe({
 });
 chk(xmlSem.indexOf('<IBSCBS>') === -1 && xmlSem.indexOf('<IBSCBSTot>') === -1 && xmlSem.indexOf('<vNFTot>') === -1, '6.1 sem IBSCBS/vItem/IBSCBSTot/vNFTot quando NFE_IBSCBS=false');
 chk(xmlSem.indexOf('<vNF>1000.00</vNF>') > 0, '6.2 vNF segue 1000,00');
+
+console.log('== 7. cStat 598 — xNome do destinatário por ambiente ==');
+chk(xmlPadrao.indexOf('<xNome>INBRAELL INDUSTRIA BRASILEIRA DE ELETROCALHAS LTDA</xNome>') > 0, '7.1 produção (tpAmb=1): nome REAL do cliente no dest (comportamento atual mantido)');
+var xmlHom = gerarXmlNFe({
+  company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
+  duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
+  config: cfgHom, tipo: 'nfe',
+});
+chk(xmlHom.indexOf('<xNome>NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL</xNome>') > 0, '7.2 homologação (tpAmb=2): xNome padrão (cStat 598)');
+chk(xmlHom.indexOf('NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISCAL') !== xmlHom.indexOf('<dest>'), '7.3 override aplica-se ao dest (não ao emitente)');
+chk(xmlHom.indexOf('AJL COMERCIO ATACADISTA DE FERRAGENS E FERRAMENTAS LTDA') > 0, '7.4 emitente mantém a razão social real');
 
 console.log('');
 console.log('RESULTADO: ' + ok + ' OK, ' + fail + ' FALHOU');
