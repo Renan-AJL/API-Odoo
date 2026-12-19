@@ -1446,18 +1446,22 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   // 7. Build emission payload
   // vNF = vProd + vIPI + vICMSST (AJL 24/11/2026: ST soma no valor da NF)
   // vProd = soma dos price_subtotal (sem IPI incluso)
-  // v1.2.103 (19/12/2026, planilha Marcus "VALOR ORIGINAL ACRESCIDO DO CBS"):
-  // no modo ajl2027 (homologação) a CBS e POR FORA COMO O IPI e SOMA no vNF —
-  // vNF = vProd + vIPI + vICMSST + vCBS. Este vNFValue alimenta pagamentos/
-  // duplicatas/boletos (buildPagamentoInfo) e PRECISA bater com o vNF do XML
-  // (soma(vPag) diferente de vNF rejeita). IBS NAO soma (segue só no vNFTot).
-  // A soma vCBS usa calcIbsCbsItem/resolvCbsParams do proprio gerador de XML —
-  // mesma base (vProd − vICMS), mesma alíquota (10,50%), mesmo arredondamento.
-  // resolveCbsParams devolve modo '' em PRODUÇÃO (tpAmb=1) → nada muda lá.
+  // v1.2.103 somava vCBS no vNF (planilha Marcus) — REVERTIDO na v1.2.104:
+  // a NF 75684 (fatura 11691) foi REJEITADA com cStat 610 REAL ("vNF informado
+  // 1092.40, vNF calculado 1000.00") — em 2026 o somatório do vNF segue o
+  // modelo VIGENTE. A fórmula por fora da NT 2025.002 (+vCBS+vIBS) só vale em
+  // 2027 (e inclui o IBS: 1.000+92,40+0,88 = 1.093,28). Este vNFValue alimenta
+  // pagamentos/duplicatas/boletos (buildPagamentoInfo) e PRECISA bater com o
+  // vNF do XML (soma(vPag) diferente de vNF rejeita). Mesma regra por DATA do
+  // gerador (sieg-nfe-xml.js): dhEmi >= 2027-01-01 soma vCBS+vIBS; override
+  // NFE_VNF_REFORMA=on/off. A soma usa calcIbsCbsItem/resolveCbsParams do
+  // próprio gerador — mesma base (vProd − vICMS), mesma alíquota, mesmo
+  // arredondamento. Em PRODUÇÃO (tpAmb=1) o modo é '' → nada muda lá.
   var vProdSum = 0;
   var vIPISum = 0;
   var vSTSum = 0;
   var vCBSSum = 0;
+  var vIBSSum = 0;
   for (var li = 0; li < linesData.length; li++) {
     vProdSum += parseFloat(linesData[li].price_subtotal) || 0;
     vIPISum += parseFloat(linesData[li].vipi || 0);
@@ -1474,13 +1478,17 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
         var lnCB = linesData[cb];
         var itCB = _xmlSvc.calcIbsCbsItem(lnCB, round2(parseFloat(lnCB.price_subtotal) || 0), {});
         vCBSSum += itCB.vCBSNum || 0;
+        vIBSSum += (itCB.vIBSUFNum || 0) + (itCB.vIBSMunNum || 0);
       }
     }
   } catch (eCbsVnf) {
-    console.warn('[SIEG-EMIT] soma vCBS para vNF falhou (segue sem CBS no total): ' + eCbsVnf.message);
+    console.warn('[SIEG-EMIT] soma vCBS/vIBS para vNF falhou (segue modelo vigente): ' + eCbsVnf.message);
   }
-  var vNFValue = round2(vProdSum + vIPISum + vSTSum + (cbsSomarNoVNF ? vCBSSum : 0));
-  console.log('[SIEG-EMIT] vNF = vProd(' + vProdSum.toFixed(2) + ') + vIPI(' + vIPISum.toFixed(2) + ') + vICMSST(' + vSTSum.toFixed(2) + (cbsSomarNoVNF ? ') + vCBS(' + vCBSSum.toFixed(2) + ' — CBS por fora, como IPI (planilha Marcus)' : '') + ') = ' + vNFValue.toFixed(2));
+  var _envVnfE = String(process.env.NFE_VNF_REFORMA || '').toLowerCase();
+  var vnfReformaE = _envVnfE === 'on' ? true : _envVnfE === 'off' ? false : (new Date() >= new Date('2027-01-01T00:00:00Z'));
+  var somaReformaE = (cbsSomarNoVNF && vnfReformaE) ? round2(vCBSSum + vIBSSum) : 0;
+  var vNFValue = round2(vProdSum + vIPISum + vSTSum + somaReformaE);
+  console.log('[SIEG-EMIT] vNF = vProd(' + vProdSum.toFixed(2) + ') + vIPI(' + vIPISum.toFixed(2) + ') + vICMSST(' + vSTSum.toFixed(2) + (somaReformaE ? ') + vCBS/vIBS(' + somaReformaE.toFixed(2) + ' — fórmula 2027, por fora como IPI' : ') (modelo 2026 vigente — cStat 610 NF 75684') + ') = ' + vNFValue.toFixed(2));
 
   // Pagamentos + duplicatas a partir da FORMA DE PAGAMENTO do campo correto
   // da fatura (x_studio_forma_de_pagamento). Somente IPI soma no vNF.
@@ -1585,7 +1593,7 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
       // AJL (demanda 1): dhEmi SEMPRE no momento da emissao, horario de
       // Brasilia (-03:00) — o formatDh converte o ISO UTC para -03:00.
       date_order: new Date().toISOString(),
-      amount_total: vNFValue, // vNF = vProd + vIPI + vICMSST (+ vCBS no modo ajl2027 — como IPI)
+      amount_total: vNFValue, // vNF = vProd + vIPI + vICMSST (+ vCBS+vIBS só a partir de 2027 — cStat 610 NF 75684)
       note: move.narration || '',
       // Demanda 8: observacao livre da fatura (x_studio_obs_nfe) entra na NF
       obs_nfe: epObsNfe || '',

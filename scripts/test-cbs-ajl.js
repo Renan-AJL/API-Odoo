@@ -6,8 +6,10 @@
  *   pCBS 10,50% (alíquota de referência da CBS em 2027 — Resolução Senado nº 61/2026,
  *   aprovada em 09/12/2026) | vCBS = 880 × 10,50% = 92,40
  *   IBS 2027 (art. 344 LC 214/25): UF 0,05% = 0,44 + Mun 0,05% = 0,44 → vIBS 0,88
- *   vNF (v1.2.103, planilha Marcus) = vProd + vCBS = 1000 + 92,40 = 1092,40 (CBS
- *   por fora COMO O IPI) | vNFTot = vNF + IBS = 1092,40 + 0,88 = 1093,28
+ *   vNF (v1.2.104) = vProd + vIPI + vICMSST = 1.000,00 em 2026 — CBS/IBS NÃO somam
+ *   (rejeição 610 REAL: NF 75684 voltou com "vNF informado 1092.40, vNF calculado
+ *   1000.00"). Em 2027 o vNF soma POR FORA como IPI: 1000 + 92,40 + 0,88 = 1.093,28
+ *   (vCBS + vIBS — a planilha 1.092,40 não somou o IBS) | vNFTot sempre 1.093,28
  *
  * LASTRO NA NT 2025.002-RTC v1.61 (09/12/2026):
  *   - UB56-10 Exceção 6: "Em Homologação, em 2026, aceitar também a alíquota da CBS
@@ -30,13 +32,16 @@
  *   - DANFE passa a exibir BASE IBS/CBS | VALOR IBS | VALOR CBS | TOTAL NFTOT (vNFTot);
  *   - PRODUÇÃO (tpAmb=1) INTACTA: 0,9%/0,1% + PIS/COFINS mantidos.
  *
- * v1.2.103 (19/12/2026) — Marcus (planilha "VALOR ORIGINAL ACRESCIDO DO CBS"):
- *   "O valor total da NF incluir o CBS — ele é como o IPI". A NF 75684 autorizou
- *   com vNF 1.000,00, mas o total da nota deve somar a CBS POR FORA:
- *   vNF = vProd + vIPI + vICMSST + vCBS = 1.092,40 (IBS não soma no vNF — segue
- *   só no vNFTot = vNF + IBS = 1.093,28). O vNFValue do sieg-odoo-emit.js soma
- *   vCBS igualmente (via calcIbsCbsItem) para pagamentos/duplicatas/boletos
- *   baterem com o vNF (soma(vPag) ≠ vNF rejeita). DANFE: rótulo TOTAL NFTOT.
+ * v1.2.103/104 (19/12/2026) — Marcus (planilha "VALOR ORIGINAL ACRESCIDO DO CBS"):
+ *   "O valor total da NF incluir o CBS — ele é como o IPI". A v1.2.103 somou vCBS
+ *   no vNF (1.092,40) e a NF 75684 (fatura 11691) voltou REJEITADA com cStat 610
+ *   REAL — "vNF informado: 1092.40, vNF calculado: 1000.00": em 2026 a autorizadora
+ *   soma pelo modelo VIGENTE e NÃO aceita CBS/IBS no vNF (a 75683 autorizou com
+ *   1.000,00). v1.2.104: vNF volta ao modelo vigente POR DATA DE EMISSÃO — a partir
+ *   de 2027 soma vCBS+vIBS (fórmula por fora da NT, como IPI: 1.093,28; a planilha
+ *   não somou o IBS 0,88). Override NFE_VNF_REFORMA=on/off. vNFValue do
+ *   sieg-odoo-emit.js segue a mesma regra (pagamentos/duplicatas/boletos batem com
+ *   o vNF — soma(vPag) ≠ vNF rejeita). DANFE: rótulo TOTAL NFTOT mantido.
  *
  * Execução: node scripts/test-cbs-ajl.js
  */
@@ -56,6 +61,7 @@ function limpaEnv() {
   delete process.env.NFE_CBS_MODO; delete process.env.NFE_P_CBS;
   delete process.env.NFE_P_IBS_UF; delete process.env.NFE_P_IBS_MUN;
   delete process.env.NFE_IBSCBS; delete process.env.SIEG_TP_AMB; delete process.env.NFE_TP_AMB;
+  delete process.env.NFE_VNF_REFORMA;
 }
 // linha do EXEMPLO do documento de teste: produto 1000, ICMS 12% embutido, PIS/COFINS 0,00
 function linhaInbraell() {
@@ -79,7 +85,7 @@ var partner = {
 };
 var order = { name: 'TESTE-CBS', number: '88888', date_order: '2026-12-19T12:00:00Z', amount_total: 1000,
   note: '', obs_nfe: '', sale_order_number: 'S00002', forma_pagamento: 'BOLETO', forma_pagamento_label: 'BOLETO' };
-var pagamentos = [{ indPag: '0', tPag: '15', vPag: '1092.40' }];
+var pagamentos = [{ indPag: '0', tPag: '15', vPag: '1000.00' }];
 var cfgHom = { serie: '100', tpAmb: '2', natOp: 'Venda de Mercadoria', mod: '55' };
 
 console.log('== 1. resolveCbsParams — NOVO DEFAULT v1.2.101: premissa AJL em homologação SEM env ==');
@@ -138,14 +144,14 @@ console.log('== 4. XML completo ajl2027 (homologação) — conferência da comp
 limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
 var xml = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
-  duplicatas: [{ dVenc: '2027-01-18', vDup: '1092.40' }],
+  duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
   config: cfgHom, tipo: 'nfe',
 });
 chk(xml && xml.indexOf('<infNFe') > 0, '4.1 XML gerado');
-chk(xml.indexOf('<vNF>1092.40</vNF>') > 0, '4.2 vNF = vProd + vCBS = 1000 + 92,40 = 1.092,40 (CBS por fora COMO O IPI — planilha Marcus "VALOR ORIGINAL ACRESCIDO DO CBS")');
+chk(xml.indexOf('<vNF>1000.00</vNF>') > 0, '4.2 vNF = vProd + vIPI + vICMSST = 1.000,00 em 2026 (cStat 610 REAL NF 75684: "vNF informado 1092.40, calculado 1000.00" — CBS/IBS NÃO somam no vNF até 2027)');
 chk(xml.indexOf('<vItem>1000.00</vItem>') > 0, '4.3 vItem informado (VB01-05: obrigatório com gIBSCBS a partir de 29/03/2027 — enviado desde já)');
-chk(xml.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4.4 vNFTot = vNF (1.092,40, CBS já dentro) + IBS 0,88 = 1.093,28', '1093.28');
-chk(xml.indexOf('<vPag>1092.40</vPag>') > 0 && xml.indexOf('<vDup>1092.40</vDup>') > 0, '4.4b pagamentos/duplicatas = vNF 1.092,40 (soma(vPag) ≠ vNF rejeita — o emissor reescala para o vNF fiscal, como já faz com o IPI)');
+chk(xml.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4.4 vNFTot = vNF 1.000,00 + CBS 92,40 + IBS 0,88 = 1.093,28 (o total por fora completo — DANFE exibe)', '1093.28');
+chk(xml.indexOf('<vPag>1000.00</vPag>') > 0 && xml.indexOf('<vDup>1000.00</vDup>') > 0, '4.4b pagamentos/duplicatas = vNF 1.000,00 (soma(vPag) ≠ vNF rejeita — buildPagamentoInfo reescala para o vNF fiscal)');
 chk(xml.indexOf('<CST>000</CST><cClassTrib>000001</cClassTrib>') > 0, '4.5 item: CST 000 + cClassTrib 000001');
 chk(xml.indexOf('<gCBS><pCBS>10.5000</pCBS><vCBS>92.40</vCBS></gCBS>') > 0, '4.6 item: gCBS pCBS 10,50% → vCBS 92,40 (PREMISSA APLICADA)');
 chk(xml.indexOf('<gIBSUF><pIBSUF>0.0500</pIBSUF><vIBSUF>0.44</vIBSUF></gIBSUF>') > 0, '4.7 item: gIBSUF 0,05% → 0,44');
@@ -163,6 +169,28 @@ chk(xml.indexOf('<xNome>NF-E EMITIDA EM AMBIENTE DE HOMOLOGACAO - SEM VALOR FISC
 chk(xml.indexOf('INBRAELL INDUSTRIA BRASILEIRA') === -1, '4.18 nome real do cliente NÃO vai no XML em homologação');
 fs.writeFileSync('/tmp/nfe_cbs_ajl2027.xml', xml);
 console.log('  XML salvo em /tmp/nfe_cbs_ajl2027.xml (' + xml.length + ' bytes)');
+
+console.log('== 4b. vNF com dhEmi em 2027 — fórmula por fora da NT (soma vCBS+vIBS, como IPI) ==');
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2';
+var order2027 = Object.assign({}, order, { date_order: '2027-01-05T12:00:00Z', number: '88889' });
+var xml2027 = gerarXmlNFe({
+  company: company, partner: partner, order: order2027, lines: linhaInbraell(),
+  pagamentos: [{ indPag: '0', tPag: '15', vPag: '1093.28' }],
+  duplicatas: [{ dVenc: '2027-02-18', vDup: '1093.28' }],
+  config: cfgHom, tipo: 'nfe',
+});
+chk(xml2027.indexOf('<vNF>1093.28</vNF>') > 0, '4b.1 vNF 2027 = vProd + vCBS + vIBS = 1000 + 92,40 + 0,88 = 1.093,28 (por fora como IPI — e COM o IBS que a planilha não somou)');
+chk(xml2027.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4b.2 vNFTot = vNF (CBS/IBS já dentro) + IS 0,00 = 1.093,28');
+chk(xml2027.indexOf('<vPag>1093.28</vPag>') > 0 && xml2027.indexOf('<vDup>1093.28</vDup>') > 0, '4b.3 pagamentos/duplicatas reescalados para 1.093,28');
+limpaEnv(); process.env.NFE_CBS_MODO = 'ajl2027'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_VNF_REFORMA = 'on';
+var xmlForca = gerarXmlNFe({
+  company: company, partner: partner, order: order, lines: linhaInbraell(),
+  pagamentos: [{ indPag: '0', tPag: '15', vPag: '1093.28' }],
+  duplicatas: [{ dVenc: '2027-02-18', vDup: '1093.28' }],
+  config: cfgHom, tipo: 'nfe',
+});
+chk(xmlForca.indexOf('<vNF>1093.28</vNF>') > 0, '4b.4 override NFE_VNF_REFORMA=on força a fórmula 2027 mesmo em 2026 (para quando a SEFAZ habilitar a regra em homologação — hoje rejeita 610)');
+limpaEnv();
 
 console.log('== 5. Regressão — modo padrão (produção/2026) INTACTO ==');
 limpaEnv();

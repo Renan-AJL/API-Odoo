@@ -826,14 +826,23 @@ ${xmlEndereco(partner, 'enderDest')}
   // valor da NF junto com o IPI — sem ST o acumulador vale 0 e nada muda)
   // IRPJ, CSLL, PIS, COFINS NAO somam no valor da NF.
   // Se usarmos amount_total do Odoo, ele inclui IRPJ/CSLL e infla o valor.
-  // v1.2.103 (19/12/2026, planilha Marcus "VALOR ORIGINAL ACRESCIDO DO CBS"):
-  // no modo ajl2027 a CBS e POR FORA COMO O IPI e SOMA no total da NF —
-  // vNF = vProd + vIPI + vICMSST + vCBS (1.000 + 92,40 = 1.092,40). O IBS
-  // (0,88) NAO soma no vNF (planilha) — segue apenas no vNFTot. O vNFValue do
-  // sieg-odoo-emit.js soma vCBS da mesma forma (pagamentos/duplicatas/boletos
-  // derivam dele; soma(vPag) diferente do vNF rejeita).
-  const vNF = num(round2(vProdTotal + vIPI_total + vICMSST_total + (cbsSubstitui ? ibsTot.vCBS : 0)));
-  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + (cbsSubstitui ? ' + vCBS=' + num(ibsTot.vCBS) + ' (CBS por fora, como IPI — planilha Marcus)' : '') + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
+  // v1.2.103 somava vCBS no vNF (planilha Marcus "CBS por fora como IPI") —
+  // REVERTIDO na v1.2.104: a NF 75684 (fatura 11691, 14:01) foi REJEITADA com
+  // cStat 610 REAL — "Total da NF difere do somatório... [vNF informado: 1092.40,
+  // vNF calculado: 1000.00]". Em 2026 a autorizadora soma pelo modelo VIGENTE
+  // (sem CBS/IBS) e qualquer vNF diferente de vProd+IPI+ST rejeita (a 75683
+  // autorizou com 1.000,00). A fórmula "por fora" da NT 2025.002 (vNF = ... +
+  // vCBS + vIBS) só vale a partir de 2027 — e LÁ inclui o IBS também:
+  // 1.000 + 92,40 + 0,88 = 1.093,28 (a planilha 1.092,40 não somou o IBS).
+  // v1.2.104: por DATA DE EMISSÃO (dhEmi >= 2027-01-01 soma vCBS+vIBS — o
+  // emissor já nasce pronto para 2027), override NFE_VNF_REFORMA=on/off.
+  const _envVnf = String(process.env.NFE_VNF_REFORMA || '').toLowerCase();
+  const vnfReforma = _envVnf === 'on' ? true
+    : _envVnf === 'off' ? false
+    : (() => { try { return new Date(order.date_order || new Date().toISOString()) >= new Date('2027-01-01T00:00:00Z'); } catch (e) { return false; } })();
+  const somaVnfReforma = vnfReforma ? round2(ibsTot.vCBS + ibsTot.vIBS) : 0;
+  const vNF = num(round2(vProdTotal + vIPI_total + vICMSST_total + somaVnfReforma));
+  console.log('[NFE-XML] vNF calculado: vProd=' + num(vProdTotal) + ' + vIPI=' + num(vIPI_total) + ' + vICMSST=' + num(vICMSST_total) + (somaVnfReforma ? ' + vCBS/vIBS=' + num(somaVnfReforma) + ' (fórmula 2027 — CBS/IBS por fora, como IPI)' : ' (modelo 2026 vigente — CBS/IBS NÃO somam no vNF; cStat 610 NF 75684)') + ' = ' + vNF + ' (amount_total original: ' + (order.amount_total || 'N/A') + ')');
   xml += `
     <total>
       <ICMSTot>
@@ -878,7 +887,7 @@ ${xmlEndereco(partner, 'enderDest')}
           <vCredPresCondSus>0.00</vCredPresCondSus>
         </gCBS>
       </IBSCBSTot>
-      <vNFTot>${num(round2(parseFloat(vNF) + ibsTot.vIBS + (cbsSubstitui ? 0 : ibsTot.vCBS)))}</vNFTot>` : ''}
+      <vNFTot>${num(round2(parseFloat(vNF) + (vnfReforma ? 0 : ibsTot.vIBS + ibsTot.vCBS)))}</vNFTot>` : ''}
     </total>`;
 
   // === transp ===
