@@ -47,6 +47,16 @@
  *   segue a mesma regra (pagamentos/duplicatas/boletos batem com o vNF — soma(vPag)
  *   ≠ vNF rejeita). DANFE: rótulo TOTAL NFTOT mantido.
  *
+ * v1.2.110 (21/12/2026) — Marcus, NF 75717: "era pra sair faturamento normal (como
+ *   no dia 18 de dezembro) se mCBS e IBS na NF, não pode ter". O padrão-2026
+ *   (0,9%/0,1%) AINDA emitia os grupos IBSCBS/IBSCBSTot/vNFTot (desde a v1.2.59) e o
+ *   DANFE desenhava o bloco IBS/CBS por ser guiado pelo XML. Agora a emissão NORMAL
+ *   de produção vai APENAS com PIS/COFINS: XML sem IBSCBS (grupo OPCIONAL no leiaute
+ *   vigente — imposto = ... IBSCBS? — e a SEFAZ autorizou produção sem ele até a
+ *   v1.2.59), sem IBSCBSTot/vNFTot/vItem e DANFE sem o bloco IBS/CBS. Os grupos só
+ *   voltam no teste armado (NFE_TESTE_REFORMA=1 — mesma trava do tpAmb/modo da
+ *   v1.2.109); cfg.ibsCbs=false desliga até no teste armado.
+ *
  * Execução: node scripts/test-cbs-ajl.js
  */
 var path = require('path');
@@ -186,19 +196,32 @@ chk(xmlOff.indexOf('<vNFTot>1093.28</vNFTot>') > 0, '4b.2 mesmo com vNF clássic
 chk(xmlOff.indexOf('<vPag>1000.00</vPag>') > 0, '4b.3 pagamentos reescalados para o vNF fiscal 1.000,00');
 limpaEnv();
 
-console.log('== 5. Regressão — modo padrão (produção/2026) INTACTO ==');
+console.log('== 5. Regressão — emissão NORMAL de produção (v1.2.110): SEM mCBS/IBS no XML — apenas PIS/COFINS ==');
 limpaEnv();
 var xmlPadrao = gerarXmlNFe({
   company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
   duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
   config: { serie: '100', tpAmb: '1', natOp: 'Venda de Mercadoria', mod: '55' }, tipo: 'nfe',
 });
-chk(xmlPadrao.indexOf('<pCBS>0.9000</pCBS><vCBS>7.92</vCBS>') > 0, '5.1 produção sem envs: pCBS 0,90 → vCBS 7,92 (comportamento atual)');
-chk(xmlPadrao.indexOf('<vNFTot>1008.80</vNFTot>') > 0, '5.2 vNFTot = 1000 + 0,88 + 7,92 = 1.008,80 (atual)');
-chk(xmlPadrao.indexOf('<tpAmb>1</tpAmb>') > 0, '5.3 tpAmb=1');
-chk(xmlPadrao.indexOf('<PIS>') > 0 && xmlPadrao.indexOf('<COFINS>') > 0, '5.4 produção: PIS/COFINS PRESENTES no item (comportamento atual mantido)');
-chk(xmlPadrao.indexOf('<vPIS>0.00</vPIS>') > 0, '5.5 produção: totais vPIS reais das linhas (0,00 nesta linha de teste)');
+chk(xmlPadrao.indexOf('<IBSCBS>') === -1, '5.1 v1.2.110 (NF 75717): produção SEM o grupo IBSCBS por item — nada de mCBS/IBS no XML');
+chk(xmlPadrao.indexOf('<IBSCBSTot>') === -1 && xmlPadrao.indexOf('<vNFTot>') === -1 && xmlPadrao.indexOf('<vItem>') === -1, '5.2 SEM IBSCBSTot/vNFTot/vItem — e o DANFE não desenha o bloco IBS/CBS (é guiado pelo XML)');
+chk(xmlPadrao.indexOf('<pCBS>') === -1 && xmlPadrao.indexOf('<gCBS>') === -1 && xmlPadrao.indexOf('<gIBSUF>') === -1, '5.3 SEM gCBS 0,90/gIBSUF 0,10 — as alíquotas 0,9/0,1 só existem no teste armado');
+chk(xmlPadrao.indexOf('<tpAmb>1</tpAmb>') > 0, '5.4 tpAmb=1 (produção)');
+chk(xmlPadrao.indexOf('<PIS>') > 0 && xmlPadrao.indexOf('<COFINS>') > 0, '5.5 produção: PIS/COFINS PRESENTES no item (faturamento apenas com PIS/COFINS)');
+chk(xmlPadrao.indexOf('<vNF>1000.00</vNF>') > 0, '5.6 vNF clássico 1.000,00 (CBS/IBS não existem na emissão normal — nada soma)');
 fs.writeFileSync('/tmp/nfe_cbs_padrao.xml', xmlPadrao);
+
+console.log('== 5b. Cenário que gerou a 75717 (padrão 0,9/0,1 COM grupos) — só arma com NFE_TESTE_REFORMA=1 ==');
+limpaEnv(); process.env.NFE_TESTE_REFORMA = '1'; process.env.SIEG_TP_AMB = '1';
+var xmlPadraoArmado = gerarXmlNFe({
+  company: company, partner: partner, order: order, lines: linhaInbraell(), pagamentos: pagamentos,
+  duplicatas: [{ dVenc: '2027-01-18', vDup: '1000.00' }],
+  config: { serie: '100', tpAmb: '1', natOp: 'Venda de Mercadoria', mod: '55' }, tipo: 'nfe',
+});
+chk(xmlPadraoArmado.indexOf('<pCBS>0.9000</pCBS><vCBS>7.92</vCBS>') > 0, '5b.1 trava armada: pCBS 0,90 → vCBS 7,92 (comportamento pré-v1.2.110 preservado PARA O TESTE)');
+chk(xmlPadraoArmado.indexOf('<vNFTot>1008.80</vNFTot>') > 0, '5b.2 vNFTot = 1000 + 0,88 + 7,92 = 1.008,80 (só com a trava armada — nunca na emissão normal)');
+chk(xmlPadraoArmado.indexOf('<PIS>') > 0 && xmlPadraoArmado.indexOf('<COFINS>') > 0, '5b.3 PIS/COFINS mantidos no modo padrão armado');
+limpaEnv();
 
 console.log('== 6. Regressão — NFE_IBSCBS=false remove o grupo (modo "off" p/ ver rejeição 1115 em homologação) ==');
 limpaEnv(); process.env.NFE_IBSCBS = 'false'; process.env.SIEG_TP_AMB = '2'; process.env.NFE_TESTE_REFORMA = '1';

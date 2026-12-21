@@ -12,7 +12,7 @@ router.get('/', async (req, res) => {
     res.json({
       success: true,
       service: 'odoo-middleware-unified',
-      version: '1.2.109-trava-teste-reforma',
+      version: '1.2.110-sem-cbs-ibs-producao',
       status: 'healthy',
       timestamp: new Date().toISOString(),
       modules: {
@@ -48,6 +48,9 @@ router.get('/', async (req, res) => {
           // v1.2.108 (ROLLBACK Marcus — emissão normal pré-CBS): modo ajl2027 só com
           // NFE_CBS_MODO=ajl2027 explícito; default do tpAmb voltou a 1 (produção).
           modo: require('../services/sieg-nfe-xml').resolveCbsParams({}).modo || 'padrao-2026',
+          ibscbs_grupos: String(process.env.NFE_TESTE_REFORMA || '').trim() === '1'
+            ? 'armado (teste da reforma — XML com IBSCBS/IBSCBSTot/vNFTot + bloco no DANFE)'
+            : 'DESLIGADO (v1.2.110 — emissão normal SEM mCBS/IBS no XML e no DANFE: apenas PIS/COFINS, como a NF 75717 deveria ter saído)',
           tpAmb: process.env.SIEG_TP_AMB || '1 (default — produção)',
           vnf_reforma: String(process.env.NFE_VNF_REFORMA || '').toLowerCase() === 'on'
             ? 'on (vNF soma CBS+IBS — só quando a SEFAZ habilitar a fórmula nova)'

@@ -1475,7 +1475,9 @@ async function processOne(client, db, uid, pwd, moveId, tipo) {
   try {
     var _xmlSvc = require('./sieg-nfe-xml');
     var _cbsEmit = _xmlSvc.resolveCbsParams({});
-    var ibsAtivoEmit = String(process.env.NFE_IBSCBS || 'true') !== 'false';
+    // v1.2.110: mesma trava do gerador — sem NFE_TESTE_REFORMA=1 não existe CBS/IBS
+    // em NENHUMA parte (vNF, pagamentos, duplicatas e boletos ficam no modelo vigente).
+    var ibsAtivoEmit = String(process.env.NFE_TESTE_REFORMA || '').trim() === '1' && String(process.env.NFE_IBSCBS || 'true') !== 'false';
     if (ibsAtivoEmit && _cbsEmit.modo === 'ajl2027') {
       cbsSomarNoVNF = true;
       for (var cb = 0; cb < linesData.length; cb++) {

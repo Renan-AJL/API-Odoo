@@ -341,7 +341,9 @@ function xmlImpostoItem(line, crt, ibsInfo, difal, cbsSubstitui) {
     }
   }
 
-  // --- IBS/CBS (Reforma Tributaria - obrigatorio no layout vigente 2026) ---
+  // --- IBS/CBS (Reforma Tributaria): OPCIONAL no leiaute vigente (imposto = ... IBSCBS?) —
+  // emitido SOMENTE no teste armado (NFE_TESTE_REFORMA=1). A emissão normal de produção
+  // vai APENAS com PIS/COFINS (v1.2.110 — NF 75717: mCBS/IBS não podem aparecer).
   let ibsBlock = '';
   if (ibsInfo) {
     ibsBlock = `<IBSCBS><CST>${ibsInfo.cst}</CST><cClassTrib>${ibsInfo.cClassTrib}</cClassTrib>`
@@ -496,7 +498,16 @@ function gerarXmlNFe(data) {
   const indIntermed = (cfg.indIntermed !== undefined && cfg.indIntermed !== null && String(cfg.indIntermed) !== '')
     ? String(cfg.indIntermed)
     : (['2', '3', '4', '9'].includes(String(indPres)) ? '0' : null);
-  const ibsCbsAtivo = String(cfg.ibsCbs != null ? cfg.ibsCbs : (process.env.NFE_IBSCBS || 'true')) !== 'false';
+  // v1.2.110 (21/12/2026 — Marcus, NF 75717 faturou com mCBS/IBS visíveis): a emissão
+  // NORMAL de produção fica SEM os grupos IBSCBS por item e SEM IBSCBSTot/vNFTot no XML
+  // (e, por consequência, sem o bloco IBS/CBS no DANFE) — faturamento APENAS com
+  // PIS/COFINS, como antes da v1.2.59. O grupo é OPCIONAL no leiaute vigente
+  // (imposto = ... IBSCBS?) e a SEFAZ autorizou produção sem ele até a v1.2.59.
+  // O teste da reforma (grupos IBSCBS com as alíquotas 0,9/0,1 ou 10,50/0,05/0,05)
+  // só arma com NFE_TESTE_REFORMA=1 — mesma trava do tpAmb/modo (v1.2.109).
+  // cfg.ibsCbs=false desliga até no teste armado; NADA mais religa em produção.
+  const _armadoIbs = String(process.env.NFE_TESTE_REFORMA || '').trim() === '1';
+  const ibsCbsAtivo = _armadoIbs && String(cfg.ibsCbs != null ? cfg.ibsCbs : (process.env.NFE_IBSCBS || 'true')) !== 'false';
   const verProc = cfg.verProc || 'Odoo19-SIEG-1.0';
 
   // === VALIDACAO DETALHADA POR CAMPO ===
@@ -755,6 +766,9 @@ ${xmlEndereco(partner, 'enderDest')}
     String(cfg.cstIBSCBS || '000'), String(cfg.cClassTrib || '000001'));
   if (cbsSubstitui) {
     console.log('[NFE-XML] [CBS/IBS] PIS/COFINS como CST 08 (sem incidência — substituídos pela CBS) e totais 0,00 — grupo obrigatório em 2026 (rejeição 745 NF 75683)');
+  }
+  if (!ibsCbsAtivo) {
+    console.log('[NFE-XML] [CBS/IBS] DESLIGADO (v1.2.110 — NF 75717): XML SEM grupos IBSCBS/IBSCBSTot/vNFTot e DANFE SEM bloco IBS/CBS — faturamento apenas com PIS/COFINS (trava v1.2.109: só NFE_TESTE_REFORMA=1 arma)');
   }
   // DIFAL (cStat 694): acumuladores dos totais vFCPUFDest/vICMSUFDest/vICMSUFRemet do ICMSTot
   let vFCPUFDest_total = 0, vICMSUFDest_total = 0, vICMSUFRemet_total = 0;
