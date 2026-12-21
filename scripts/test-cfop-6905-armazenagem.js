@@ -14,6 +14,11 @@
 const { gerarXmlNFe } = require('../services/sieg-nfe-xml');
 const { detectarArmazenagem } = require('../services/sieg-odoo-emit');
 
+// v1.2.110: o grupo IBSCBS (modelo tem — NFe 71928 autorizada) só arma com a trava;
+// SIEG_TP_AMB=1 mantém tpAmb=1 para os asserts de produção.
+process.env.NFE_TESTE_REFORMA = '1';
+process.env.SIEG_TP_AMB = '1';
+
 const company = {
   cnpj_cpf: '22603750000190',
   legal_name: 'AJL COMERCIO ATACADISTA DE FERRAGENS E FERRAMENTAS LTDA',

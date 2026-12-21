@@ -4,6 +4,10 @@ process.env.NFE_RESP_TEC_CNPJ = '22603750000190';
 process.env.NFE_RESP_TEC_CONTATO = 'TESTE';
 process.env.NFE_RESP_TEC_EMAIL = 'ti@ajl.com.br';
 process.env.NFE_RESP_TEC_FONE = '41999999999';
+// v1.2.110: o bloco 1 (IBSCBS ativo) precisa da trava armada (grupo opcional fora dela);
+// SIEG_TP_AMB=1 mantém tpAmb=1 nos asserts. O bloco 2 (NFE_IBSCBS=false) segue sem grupos.
+process.env.NFE_TESTE_REFORMA = '1';
+process.env.SIEG_TP_AMB = '1';
 
 var { gerarXmlNFe } = require('../services/sieg-nfe-xml');
 
